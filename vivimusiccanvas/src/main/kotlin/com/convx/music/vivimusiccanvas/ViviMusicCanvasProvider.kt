@@ -11,6 +11,8 @@ import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.get
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -60,16 +62,19 @@ object ViviMusicCanvasProvider {
     private var manifestCache: CacheEntry? = null
     // Cache TTL 1 minute (re-fetches json index every minute max for instant updates)
     private val ttlMs = 60_000L
+    // Guards the check-then-fetch below so two callers racing on a cold/expired
+    // cache don't both fire the same network call.
+    private val fetchMutex = Mutex()
 
-    private suspend fun fetchManifest(): ViviMusicCanvasManifest? {
+    private suspend fun fetchManifest(): ViviMusicCanvasManifest? = fetchMutex.withLock {
         val currentCache = manifestCache
         if (currentCache != null && currentCache.expiresAtMs > System.currentTimeMillis()) {
-            return currentCache.value
+            return@withLock currentCache.value
         }
 
-        return try {
+        try {
             val manifest: ViviMusicCanvasManifest = client.get(BASE_URL).body()
-            
+
             manifestCache = CacheEntry(
                 value = manifest,
                 expiresAtMs = System.currentTimeMillis() + ttlMs
