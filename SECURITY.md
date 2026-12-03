@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-Only the latest release (and the current nightly/beta build) are supported with security fixes. Older versions won't receive backports — please update before reporting an issue.
+Only the latest release (and the current shaly version) are supported with security fixes. Older versions won't receive backports — please update before reporting an issue.
 
 ## Reporting a Vulnerability
 
