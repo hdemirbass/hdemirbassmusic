@@ -1,6 +1,6 @@
 # hdemirbassmusic Agent Contribution Guide
 
-**Project owner:** Cosmic Taser (`@cosmictaserdev-creator`)
+**Project owner:** hdemirbass(`@hdemirbass`)
 
 This guide is the contribution contract for AI agents working in hdemirbassmusic. Read it before exploring or changing code. Use the bundled skills under [`contributor/skills/`](contributor/skills/) when their topic applies. The Android Compose and hdemirbassmusic motion skills are required for UI work.
 
