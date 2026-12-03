@@ -30,7 +30,7 @@ Before placing code, inspect the current module and neighboring implementation. 
 
 ## Contribution owner and scope
 
-The repository owner is Cosmic Taser. Agents contribute changes for review; do not claim ownership of the project or impersonate a human contributor. Keep the diff focused on the requested feature or fix. Preserve unrelated user changes and avoid drive-by reformatting.
+The repository owner is hdemirbass. Agents contribute changes for review; do not claim ownership of the project or impersonate a human contributor. Keep the diff focused on the requested feature or fix. Preserve unrelated user changes and avoid drive-by reformatting.
 
 Do not mention another application or project as the source of an implementation in product copy, comments, documentation, or commit content. Describe hdemirbassmusic's behavior on its own terms. Follow licenses and attribution requirements for all dependencies and assets.
 
