@@ -8,7 +8,7 @@ Only the latest release (and the current shaly version) are supported with secur
 
 Please **do not** open a public GitHub issue for security vulnerabilities.
 
-Instead, report it privately via [GitHub Security Advisories](https://github.com/cosmictaserdev-creator/hdemirbassmusic/security/advisories/new) for this repo, or reach out on [Discord](https://discord.gg/Ejeb4cmzfd) to arrange a private disclosure.
+Instead, report it privately via [GitHub Security Advisories](https://github.com/hdemirbass/hdemirbassmusic/security/advisories/new) for this repo, or reach out on [Discord](https://discord.gg/tY9PYfwyB) to arrange a private disclosure.
 
 Include:
 - A description of the vulnerability and its impact.
