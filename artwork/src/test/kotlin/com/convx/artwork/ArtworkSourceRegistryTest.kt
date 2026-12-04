@@ -59,6 +59,31 @@ class ArtworkSourceRegistryTest {
     }
 
     @Test
+    fun returningDoesNotFollowAnOwnerRecycledForAnotherItem() {
+        val owner = Any()
+        val duplicate = Any()
+        registry.register(owner, "album", "cover")
+        registry.updateImage(owner, "cover", Any())
+        registry.touch(owner)
+        registry.select("album")
+        registry.register(owner, "other", "other-cover")
+        registry.register(duplicate, "album", "duplicate-cover")
+        val returned = registry.select("album", returning = true)
+        assertEquals("album", returned?.id)
+        assertSame(duplicate, returned?.owner)
+    }
+
+    @Test
+    fun returningWithOnlyARecycledOwnerNeverYieldsAnotherAlbum() {
+        val owner = Any()
+        registry.register(owner, "album", "cover")
+        registry.updateImage(owner, "cover", Any())
+        registry.select("album")
+        registry.register(owner, "other", "other-cover")
+        assertNull(registry.select("album", returning = true))
+    }
+
+    @Test
     fun recycledTileCannotAttachAnOldImageToANewItem() {
         val owner = Any()
         registry.register(owner, "old", "old-cover")
