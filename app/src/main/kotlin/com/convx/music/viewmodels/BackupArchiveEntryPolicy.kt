@@ -1,5 +1,7 @@
 package com.hdemirbassmusic.music.viewmodels
 
+import java.io.File
+
 /** Resolves only generated background filenames from the Android backup format. */
 internal object BackupArchiveEntryPolicy {
     private const val BACKGROUND_DIRECTORY = "home_background_files/"
@@ -14,5 +16,14 @@ internal object BackupArchiveEntryPolicy {
         if (!fileName.startsWith(BACKGROUND_FILE_PREFIX)) return null
 
         return fileName
+    }
+
+    fun backgroundDestination(filesDir: File, entryName: String): File? {
+        val fileName = backgroundFileName(entryName) ?: return null
+        val destination = filesDir.resolve(fileName)
+        require(destination.canonicalFile == filesDir.canonicalFile.resolve(fileName)) {
+            "Background restore destination escapes the app files directory"
+        }
+        return destination
     }
 }

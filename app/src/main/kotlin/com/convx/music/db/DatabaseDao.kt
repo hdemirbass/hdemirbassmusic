@@ -10,13 +10,11 @@ import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
-import androidx.room.RawQuery
 import androidx.room.RewriteQueriesToDropUnusedColumns
 import androidx.room.RoomWarnings
 import androidx.room.Transaction
 import androidx.room.Update
 import androidx.room.Upsert
-import androidx.sqlite.db.SupportSQLiteQuery
 import com.music.innertube.models.PlaylistItem
 import com.music.innertube.models.SongItem
 import com.music.innertube.pages.AlbumPage
@@ -52,7 +50,6 @@ import com.hdemirbassmusic.music.db.entities.SongArtistMap
 import com.hdemirbassmusic.music.db.entities.SongEntity
 import com.hdemirbassmusic.music.db.entities.SongWithStats
 import com.hdemirbassmusic.music.extensions.reversed
-import com.hdemirbassmusic.music.extensions.toSQLiteQuery
 import com.hdemirbassmusic.music.models.MediaMetadata
 import com.hdemirbassmusic.music.models.toMediaMetadata
 import com.hdemirbassmusic.music.ui.utils.resize
@@ -1990,12 +1987,6 @@ interface DatabaseDao {
         from: Int,
     ): List<PlaylistSongMap>
 
-    @RawQuery
-    fun raw(supportSQLiteQuery: SupportSQLiteQuery): Int
-
-    fun checkpoint() {
-        raw("PRAGMA wal_checkpoint(FULL)".toSQLiteQuery())
-    }
 }
 
 data class LocalSongDuration(val id: String, val duration: Int, val title: String)
