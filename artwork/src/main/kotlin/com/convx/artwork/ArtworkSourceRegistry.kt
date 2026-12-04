@@ -37,12 +37,23 @@ class ArtworkSourceRegistry<T> {
     }
 
     fun select(id: String, returning: Boolean = false, preferredOwner: Any? = null): Source<T>? {
-        if (returning && selected?.id == id) {
-            val activeSelection = selected?.let { sources[it.owner] }
+        val current = selected
+        if (returning && current != null && current.id == id) {
+            // The owner may have been recycled for another item; only follow it while it still shows [id].
+            val activeSelection = sources[current.owner]?.takeIf { it.id == id }
             if (activeSelection != null) {
                 selected = activeSelection
                 return activeSelection
             }
+            val claimed = preferredOwner?.let(sources::get)?.takeIf { it.id == id }
+            if (claimed != null) {
+                touchedOwner = null
+                selected = claimed
+                return claimed
+            }
+            // The tapped tile was disposed: keep its image for the return morph until it registers again
+            // (NavigationArtworkState.registerSource re-selects once the owner is back).
+            if (!sources.containsKey(current.owner)) return current
         }
         val touched = sources[touchedOwner]?.takeIf { it.id == id }
         val preferred = preferredOwner?.let(sources::get)?.takeIf { it.id == id }
