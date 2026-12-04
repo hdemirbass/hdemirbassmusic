@@ -75,36 +75,38 @@ jobs:
       # failure at the end. Android instrumentation tests (app/src/androidTest) need an emulator and
       # JamLiveProbeTest needs JAM_LIVE_TEST plus network; both stay out of this step.
       - name: Run unit tests
-        run: >-
-          ./gradlew --continue
-          :app:testUniversalFossDebugUnitTest
-          :artwork:testDebugUnitTest
-          :spine:testDebugUnitTest
-          :spotify:testDebugUnitTest
-          :canvas:test
-          :innertube:desktopTest
-          :lyrics-core:desktopTest
-          :lyrics-data:desktopTest
-          :canvas-core:desktopTest
-          :playback-core:desktopTest
-          :playback-presentation:desktopTest
-          :history-core:desktopTest
-          :library-core:desktopTest
-          :library-data:desktopTest
-          :search-core:desktopTest
-          :account-presentation:desktopTest
-          :catalog-presentation:desktopTest
-          :design-system:desktopTest
-          :listen-together-core:desktopTest
-          :modules-core:desktopTest
-          :network-storage-core:desktopTest
-          :network-storage-transports:desktopTest
-          :network-storage-presentation:desktopTest
-          --no-configuration-cache --console=plain
+        run: |
+          set -o pipefail
+          ./gradlew --continue \
+            :app:testUniversalFossDebugUnitTest \
+            :artwork:testDebugUnitTest \
+            :spine:testDebugUnitTest \
+            :spotify:testDebugUnitTest \
+            :canvas:test \
+            :innertube:desktopTest \
+            :lyrics-core:desktopTest \
+            :lyrics-data:desktopTest \
+            :canvas-core:desktopTest \
+            :playback-core:desktopTest \
+            :playback-presentation:desktopTest \
+            :history-core:desktopTest \
+            :library-core:desktopTest \
+            :library-data:desktopTest \
+            :search-core:desktopTest \
+            :account-presentation:desktopTest \
+            :catalog-presentation:desktopTest \
+            :design-system:desktopTest \
+            :listen-together-core:desktopTest \
+            :modules-core:desktopTest \
+            :network-storage-core:desktopTest \
+            :network-storage-transports:desktopTest \
+            :network-storage-presentation:desktopTest \
+            --no-configuration-cache --console=plain 2>&1 | tee "$RUNNER_TEMP/unit-tests.log"
 
-      - name: Annotate failed tests
-        if: failure()
-        run: python3 tools/ci/report_junit_failures.py
+      # Also runs on success so the per-module test counts are visible as a notice.
+      - name: Report unit test results
+        if: ${{ !cancelled() }}
+        run: python3 tools/ci/report_junit_failures.py --gradle-log "$RUNNER_TEMP/unit-tests.log" --highlight core.updater
 
       - name: Upload unit test reports
         if: ${{ !cancelled() }}
