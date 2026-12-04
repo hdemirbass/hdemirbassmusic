@@ -231,6 +231,7 @@ import com.hdemirbassmusic.music.utils.ScrobbleManager
 import com.hdemirbassmusic.music.utils.SyncUtils
 import com.hdemirbassmusic.music.utils.YTPlayerUtils
 import com.hdemirbassmusic.music.constants.StopMusicOnTaskClearKey
+import com.hdemirbassmusic.music.utils.cachedPreferenceSnapshot
 import com.hdemirbassmusic.music.utils.dataStore
 import com.hdemirbassmusic.music.utils.get
 import com.hdemirbassmusic.music.utils.reportException
@@ -3487,12 +3488,17 @@ class MusicService :
     /** Resolves stream URLs, builds data sources, and prefetches upcoming tracks. */
     inner class StreamResolver {
 
-        /** Reads DataStore synchronously; call from a loader or IO thread. */
+        /**
+         * Reads the in-memory preference mirror (warmed in App.onCreate). It only falls back to a
+         * blocking DataStore read before the first snapshot exists. Callers include the main thread
+         * (nextOfflinePlayableIndex) and the seek path of the ResolvingDataSource.
+         */
         fun effectiveCacheKey(mediaId: String): String {
             if (roomPlaybackBridge.requiresJamYouTube) {
                 return "$mediaId#jam-yt" + if (forceAacAudioMediaIds.contains(mediaId)) "#aac" else ""
             }
-            val prefs = runBlocking { dataStore.data.first() }
+            val prefs = dataStore.cachedPreferenceSnapshot()
+                ?: runBlocking(Dispatchers.IO) { dataStore.data.first() }
             val enabledModules = prefs[EnabledModulesKey] ?: "[]"
             val hasModules = runCatching { org.json.JSONArray(enabledModules).length() > 0 }.getOrDefault(false)
             val fallbackSuffix = if (forceAacAudioMediaIds.contains(mediaId)) "#aac" else ""
@@ -3713,8 +3719,8 @@ class MusicService :
                     return@Factory dataSpec
                 }
 
-                // Downloads stay under mediaId. Answer them before effectiveCacheKey, which blocks on a
-                // DataStore read: every seek reopens this resolver, so that read made seeks lag.
+                // Downloads stay under mediaId. Answer them before effectiveCacheKey, which can still block
+                // on a DataStore read before the preference mirror is warm: every seek reopens this resolver.
                 // A finished quality upgrade is stored under its own key and wins over the older copy.
                 val owner = downloadKey(mediaId)
                 val upgradeKey = owner + UPGRADE_SUFFIX
@@ -3757,7 +3763,9 @@ class MusicService :
                     Timber.tag("MusicService").i("BYPASSING CACHE for $mediaId due to quality change")
                 }
 
-                // This synchronous API may block; prefetch usually resolves the URL first.
+                // ResolvingDataSource.Resolver is synchronous and runs on the ExoPlayer loader thread,
+                // never the main thread, so blocking here is intended. Loader cancellation interrupts the
+                // thread, which cancels this runBlocking. Prefetch usually resolves the URL first.
                 val resolved = runBlocking(Dispatchers.IO) { fetchResolvedStream(mediaId, effKey) }
 
                 // Proxies for direct files may return incorrect Content-Range headers; request the remainder at once.

@@ -9,4 +9,16 @@
         <ignore path="src/main/res/values-lt" />
         <ignore path="src/main/res/values-sk" />
     </issue>
+
+    <!-- Security checks: reported as errors so they stand out in the lint report. They only fail the
+         build with -PlintStrict=true, and findings recorded in lint-baseline.xml stay suppressed. -->
+    <issue id="TrustAllX509TrustManager" severity="error" />
+    <issue id="BadHostnameVerifier" severity="error" />
+    <issue id="AllowAllHostnameVerifier" severity="error" />
+    <issue id="SetWorldReadable" severity="error" />
+    <issue id="SetWorldWritable" severity="error" />
+    <issue id="WorldReadableFiles" severity="error" />
+    <issue id="WorldWriteableFiles" severity="error" />
+    <issue id="HardcodedDebugMode" severity="error" />
+    <issue id="UnsafeProtectedBroadcastReceiver" severity="error" />
 </lint>

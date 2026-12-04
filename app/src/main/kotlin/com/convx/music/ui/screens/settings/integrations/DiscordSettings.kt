@@ -885,7 +885,7 @@ fun RichPresence(
                     onClick = {
                         val intent = Intent(
                             Intent.ACTION_VIEW,
-                            "https://github.com/cosmictaserdev-creator/hdemirbassmusic".toUri()
+                            "https://github.com/hdemirbass/hdemirbassmusic".toUri()
                         )
                         context.startActivity(intent)
                     },
