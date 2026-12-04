@@ -409,6 +409,8 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.koin.test)
+    // Real org.json for JVM tests (the android.jar stubs return empty values); already resolved for :spotify.
+    testImplementation(libs.json)
     androidTestImplementation(libs.room.testing)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.core)
