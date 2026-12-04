@@ -18,64 +18,7 @@ class GitHubReleaseSource {
 
     suspend fun latest(includePrerelease: Boolean): UpdateRelease? = withContext(Dispatchers.IO) {
         if (System.currentTimeMillis() < blockedUntil) throw UpdateException(UpdateFailure.RATE_LIMIT)
-        val releases = JSONArray(read(RELEASES_URL, conditional = true))
-        val eligible = mutableListOf<UpdateRelease>()
-        var examined = 0
-        for (index in 0 until releases.length()) {
-            val release = releases.getJSONObject(index)
-            if (release.optBoolean("draft") || (!includePrerelease && release.optBoolean("prerelease"))) continue
-            if (examined >= 3) break
-            val assets = release.optJSONArray("assets") ?: continue
-            val manifest = (0 until assets.length()).map(assets::getJSONObject).firstOrNull { it.optString("name") == "updater.json" } ?: continue
-            examined++
-            try {
-                val metadata = JSONObject(read(manifest.getString("browser_download_url")))
-                require(metadata.getInt("schemaVersion") == 1)
-                require(metadata.getString("packageName") == BuildConfig.APPLICATION_ID)
-                val variant = if (BuildConfig.CAST_AVAILABLE) "gms" else "foss"
-                val assetArray = metadata.getJSONArray("assets")
-                val candidates = (0 until assetArray.length()).map { i ->
-                    val item = assetArray.getJSONObject(i)
-                    val name = item.getString("name")
-                    val published = (0 until assets.length()).map(assets::getJSONObject).firstOrNull { it.optString("name") == name }
-                        ?: throw IllegalArgumentException("Missing asset")
-                    val checksum = item.getString("sha256")
-                    require(UpdatePolicy.validDigest(checksum))
-                    val assetUrl = published.getString("browser_download_url")
-                    require(isTrustedUrl(assetUrl))
-                    val apiDigest = published.optString("digest").removePrefix("sha256:")
-                    require(apiDigest.isBlank() || apiDigest.equals(checksum, ignoreCase = true))
-                    val size = item.getLong("size")
-                    require(size > 0 && size == published.getLong("size"))
-                    UpdateAsset(name, assetUrl, size, checksum,
-                        item.getLong("versionCode"), item.getString("variant"),
-                        item.getJSONArray("abis").let { a -> (0 until a.length()).map(a::getString) }, item.getInt("minSdk"))
-                }
-                val selected = UpdatePolicy.selectAsset(candidates, variant, Build.SUPPORTED_ABIS.toList(), Build.VERSION.SDK_INT, BuildConfig.VERSION_CODE.toLong()) ?: continue
-                val changes = metadata.optJSONArray("changelog")
-                val sections = if (changes == null) emptyList() else (0 until minOf(changes.length(), 8)).map { i ->
-                    val section = changes.getJSONObject(i)
-                    val items = section.getJSONArray("items")
-                    ChangelogSection(section.getString("title").take(100),
-                        (0 until minOf(items.length(), 32)).map { items.getString(it).take(500) })
-                }
-                val image = metadata.optString("image").takeIf { it.isNotBlank() }?.takeIf { isTrustedUrl(it) }
-                eligible += UpdateRelease(
-                    "${release.getLong("id")}:${selected.sha256}", metadata.getString("version"),
-                    release.optString("published_at"), metadata.optString("description").ifBlank { release.optString("body") }.take(4_000),
-                    image, sections, selected, release.optString("html_url").takeIf { isTrustedUrl(it) }.orEmpty(),
-                )
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: UpdateException) {
-                throw failure
-            } catch (_: IllegalArgumentException) {
-                throw UpdateException(UpdateFailure.METADATA)
-            } catch (_: org.json.JSONException) {
-                throw UpdateException(UpdateFailure.METADATA)
-            }
-        }
-        eligible.maxByOrNull { it.asset.versionCode }
+        selectRelease(read(RELEASES_URL, conditional = true), includePrerelease, UpdateTarget.current()) { url -> read(url) }
     }
 
     private fun read(url: String, conditional: Boolean = false): String {
@@ -126,11 +69,102 @@ class GitHubReleaseSource {
     }
 
     companion object {
-        private const val RELEASES_URL = "https://api.github.com/repos/hdemirbass/hdemirbassmusic/releases?per_page=30"
+        internal const val RELEASES_URL = "https://api.github.com/repos/hdemirbass/hdemirbassmusic/releases?per_page=30"
+
+        /**
+         * Picks the newest installable release from a GitHub releases API response. Pure apart from
+         * [fetch], which downloads a release's updater.json, so the selection rules are unit-tested.
+         */
+        internal fun selectRelease(
+            releasesJson: String,
+            includePrerelease: Boolean,
+            target: UpdateTarget,
+            fetch: (String) -> String,
+        ): UpdateRelease? {
+            val releases = JSONArray(releasesJson)
+            val eligible = mutableListOf<UpdateRelease>()
+            var examined = 0
+            for (index in 0 until releases.length()) {
+                val release = releases.getJSONObject(index)
+                if (release.optBoolean("draft") || (!includePrerelease && release.optBoolean("prerelease"))) continue
+                if (examined >= 3) break
+                val assets = release.optJSONArray("assets") ?: continue
+                val manifest = (0 until assets.length()).map(assets::getJSONObject).firstOrNull { it.optString("name") == "updater.json" } ?: continue
+                examined++
+                try {
+                    val manifestUrl = manifest.getString("browser_download_url")
+                    require(isTrustedUrl(manifestUrl))
+                    val metadata = JSONObject(fetch(manifestUrl))
+                    require(metadata.getInt("schemaVersion") == 1)
+                    require(metadata.getString("packageName") == target.packageName)
+                    val assetArray = metadata.getJSONArray("assets")
+                    val candidates = (0 until assetArray.length()).map { i ->
+                        val item = assetArray.getJSONObject(i)
+                        val name = item.getString("name")
+                        val published = (0 until assets.length()).map(assets::getJSONObject).firstOrNull { it.optString("name") == name }
+                            ?: throw IllegalArgumentException("Missing asset")
+                        val checksum = item.getString("sha256")
+                        require(UpdatePolicy.validDigest(checksum))
+                        val assetUrl = published.getString("browser_download_url")
+                        require(isTrustedUrl(assetUrl))
+                        val apiDigest = published.optString("digest").removePrefix("sha256:")
+                        require(apiDigest.isBlank() || apiDigest.equals(checksum, ignoreCase = true))
+                        val size = item.getLong("size")
+                        require(size > 0 && size == published.getLong("size"))
+                        UpdateAsset(name, assetUrl, size, checksum,
+                            item.getLong("versionCode"), item.getString("variant"),
+                            item.getJSONArray("abis").let { a -> (0 until a.length()).map(a::getString) }, item.getInt("minSdk"))
+                    }
+                    val selected = UpdatePolicy.selectAsset(candidates, target.variant, target.abis, target.sdk, target.installedVersionCode) ?: continue
+                    val changes = metadata.optJSONArray("changelog")
+                    val sections = if (changes == null) emptyList() else (0 until minOf(changes.length(), 8)).map { i ->
+                        val section = changes.getJSONObject(i)
+                        val items = section.getJSONArray("items")
+                        ChangelogSection(section.getString("title").take(100),
+                            (0 until minOf(items.length(), 32)).map { items.getString(it).take(500) })
+                    }
+                    val image = metadata.optString("image").takeIf { it.isNotBlank() }?.takeIf { isTrustedUrl(it) }
+                    eligible += UpdateRelease(
+                        "${release.getLong("id")}:${selected.sha256}", metadata.getString("version"),
+                        release.optString("published_at"), metadata.optString("description").ifBlank { release.optString("body") }.take(4_000),
+                        image, sections, selected, release.optString("html_url").takeIf { isTrustedUrl(it) }.orEmpty(),
+                    )
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: UpdateException) {
+                    throw failure
+                } catch (_: IllegalArgumentException) {
+                    throw UpdateException(UpdateFailure.METADATA)
+                } catch (_: org.json.JSONException) {
+                    throw UpdateException(UpdateFailure.METADATA)
+                }
+            }
+            return eligible.maxByOrNull { it.asset.versionCode }
+        }
+
         fun isTrustedUrl(value: String): Boolean = runCatching {
             val uri = URI(value)
             uri.scheme == "https" && uri.userInfo == null && (uri.port == -1 || uri.port == 443) &&
                 uri.host in setOf("api.github.com", "github.com", "raw.githubusercontent.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com")
         }.getOrDefault(false)
+    }
+}
+
+/** The installed build an update must match: package, flavor variant, ABIs, SDK level and versionCode. */
+internal data class UpdateTarget(
+    val packageName: String,
+    val variant: String,
+    val abis: List<String>,
+    val sdk: Int,
+    val installedVersionCode: Long,
+) {
+    companion object {
+        fun current() = UpdateTarget(
+            packageName = BuildConfig.APPLICATION_ID,
+            variant = if (BuildConfig.CAST_AVAILABLE) "gms" else "foss",
+            abis = Build.SUPPORTED_ABIS.toList(),
+            sdk = Build.VERSION.SDK_INT,
+            installedVersionCode = BuildConfig.VERSION_CODE.toLong(),
+        )
     }
 }
