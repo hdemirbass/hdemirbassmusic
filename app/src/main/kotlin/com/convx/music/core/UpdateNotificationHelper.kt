@@ -40,9 +40,10 @@ object UpdateNotificationHelper {
 
         // Direct download URL format from hdemirbassmusicupdater - use the full tag (vX.X.X or bX.X.X) or nightly link
         val apkUrl = if (versionName.contains("nightly", ignoreCase = true)) {
-            "https://nightly.link/cosmictaserdev-creator/hdemirbassmusic/workflows/nightly.yml/main/hdemirbassmusic-gms-nightly.zip"
+            "https://nightly.link/hdemirbass/hdemirbassmusic/workflows/nightly.yml/main/hdemirbassmusic-gms-nightly.zip"
         } else {
-            "https://github.com/cosmictaserdev-creator/hdemirbassmusic/releases/download/$versionName/hdemirbassmusic-$versionName.apk"
+            // Release APKs are per ABI/variant (hdemirbassmusic-<abi>-<variant>.apk), so open the release page.
+            "https://github.com/hdemirbass/hdemirbassmusic/releases/latest"
         }
         val intent = Intent(Intent.ACTION_VIEW, apkUrl.toUri())
 

@@ -50,7 +50,7 @@ object LastFM {
         format: String = "json"
     ) {
         contentType(ContentType.Application.FormUrlEncoded)
-        userAgent("hdemirbassmusic (https://github.com/cosmictaserdev-creator/hdemirbassmusic)")
+        userAgent("hdemirbassmusic (https://github.com/hdemirbass/hdemirbassmusic)")
         val paramsForSig = mutableMapOf(
             "method" to method,
             "api_key" to apiKey
