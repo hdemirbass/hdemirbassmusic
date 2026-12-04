@@ -129,7 +129,7 @@ It does not create a stable release or update nightly assets.
 Once these local changes are pushed, trigger on their branch:
 
 ```sh
-gh workflow run build.yml --repo cosmictaserdev-creator/hdemirbassmusic-KMP --ref YOUR_BRANCH -f test_release=true
+gh workflow run build.yml --repo hdemirbass/hdemirbassmusic --ref YOUR_BRANCH -f test_release=true
 ```
 
 Download `hdemirbassmusic-universal-gms-test-release-RUN_NUMBER` from that run's Artifacts.

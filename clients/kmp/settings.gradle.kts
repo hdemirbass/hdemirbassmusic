@@ -23,7 +23,9 @@ pluginManagement {
     repositories {
         google()
         mavenCentral()
-        maven("https://jitpack.io")
+        maven("https://jitpack.io") {
+            content { includeGroupByRegex("com\\.github\\..*") }
+        }
         gradlePluginPortal()
     }
 }
@@ -33,7 +35,14 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
-        maven("https://jitpack.io")
+        // Only the JitPack artifacts this build uses: com.github.* (NewPipeExtractor, Jetpack_SF_Symbols,
+        // TeamNewPipe:nanojson) and net.newpipe, the groupId NewPipeExtractor's publication declares.
+        maven("https://jitpack.io") {
+            content {
+                includeGroupByRegex("com\\.github\\..*")
+                includeGroup("net.newpipe")
+            }
+        }
     }
 }
 
