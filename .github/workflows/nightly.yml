@@ -15,11 +15,49 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: nightly-release
+  cancel-in-progress: false
+
 jobs:
+  check_nightly:
+    name: Check nightly revision
+    runs-on: ubuntu-latest
+    if: github.actor != 'dependabot[bot]'
+    outputs:
+      should_build: ${{ steps.check.outputs.should_build }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compare the rolling nightly tag
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION=$(sed -n 's/^VERSION_MAJOR=//p' version.properties).$(sed -n 's/^VERSION_MINOR=//p' version.properties).$(sed -n 's/^VERSION_PATCH=//p' version.properties)
+          TAG="${VERSION}-nightly"
+          # ls-remote works with shallow checkouts and returns an empty result when the tag does not exist.
+          REFS=$(git ls-remote --tags origin "refs/tags/$TAG" "refs/tags/$TAG^{}")
+          TAG_COMMIT=$(printf '%s\n' "$REFS" | awk -v tag="refs/tags/$TAG" '$2 == tag { direct = $1 } $2 == tag "^{}" { peeled = $1 } END { print peeled ? peeled : direct }')
+          # A failed publication can leave a tag without a complete release; allow a retry.
+          COMPLETE=false
+          if [ "$TAG_COMMIT" = "$GITHUB_SHA" ] && RELEASE=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets 2>/dev/null); then
+            if jq -e '[.assets[].name] as $names | ["hdemirbassmusic-universal-gms.apk", "hdemirbassmusic-arm32-gms.apk", "hdemirbassmusic-universal-foss.apk", "hdemirbassmusic-arm32-foss.apk", "updater.json"] | all(. as $name | $names | index($name) != null)' <<< "$RELEASE" >/dev/null; then
+              COMPLETE=true
+            fi
+          fi
+          if [ "$COMPLETE" = true ]; then
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+            echo "Nightly tag $TAG already points to this commit and the release is complete."
+          else
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+          fi
+
   build_nightly:
     name: Build Universal GMS Release
     runs-on: ubuntu-latest
-    if: github.actor != 'dependabot[bot]'
+    needs: check_nightly
+    if: needs.check_nightly.outputs.should_build == 'true'
 
     steps:
       - uses: actions/checkout@v4
@@ -106,6 +144,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           UPDATER_IMAGE_URL: ${{ vars.UPDATER_IMAGE_URL }}
         run: |
+          set -euo pipefail
           VERSION=$(sed -n 's/^VERSION_MAJOR=//p' version.properties).$(sed -n 's/^VERSION_MINOR=//p' version.properties).$(sed -n 's/^VERSION_PATCH=//p' version.properties)
           TAG="${VERSION}-nightly"
           TITLE="hdemirbassmusic ${VERSION} Nightly"
@@ -126,11 +165,12 @@ jobs:
           IMAGE_ARGS=()
           if [ -n "${UPDATER_IMAGE_URL:-}" ]; then IMAGE_ARGS+=(--image "$UPDATER_IMAGE_URL"); fi
           python3 tools/publish_updater_metadata.py --version "$VERSION" --display-version "nightly-r${{ github.run_number }}" --version-code "$VERSION_CODE" --nightly-run "${{ github.run_number }}" --release-notes "$NOTES" --output updater.json "${IMAGE_ARGS[@]}" hdemirbassmusic-universal-gms.apk hdemirbassmusic-arm32-gms.apk hdemirbassmusic-universal-foss.apk hdemirbassmusic-arm32-foss.apk
-          git tag -f "$TAG" "$GITHUB_SHA"
-          git push -f origin "refs/tags/$TAG"
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TITLE" --notes-file "$NOTES" --prerelease
             gh release upload "$TAG" hdemirbassmusic-universal-gms.apk hdemirbassmusic-arm32-gms.apk hdemirbassmusic-universal-foss.apk hdemirbassmusic-arm32-foss.apk updater.json --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$TAG" hdemirbassmusic-universal-gms.apk hdemirbassmusic-arm32-gms.apk hdemirbassmusic-universal-foss.apk hdemirbassmusic-arm32-foss.apk updater.json --repo "$GITHUB_REPOSITORY" --title "$TITLE" --notes-file "$NOTES" --prerelease --latest=false
+            gh release create "$TAG" hdemirbassmusic-universal-gms.apk hdemirbassmusic-arm32-gms.apk hdemirbassmusic-universal-foss.apk hdemirbassmusic-arm32-foss.apk updater.json --repo "$GITHUB_REPOSITORY" --title "$TITLE" --notes-file "$NOTES" --prerelease --latest=false --target "$GITHUB_SHA"
           fi
+          # Move the rolling tag only after publication succeeds so failures can be retried.
+          git tag -f "$TAG" "$GITHUB_SHA"
+          git push -f origin "refs/tags/$TAG"

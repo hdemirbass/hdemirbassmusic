@@ -52,7 +52,7 @@ jobs:
         run: python3 -m unittest discover -s tools/tests -v
 
       - name: Build and Lint Universal FOSS Debug APK
-        run: ./gradlew --console=plain assembleUniversalFossDebug :app:lintUniversalFossDebug --warning-mode summary
+        run: ./gradlew --console=plain assembleUniversalFossDebug :app:lintUniversalFossDebug --no-configuration-cache --warning-mode summary
         env:
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           PULL_REQUEST: "true"
@@ -73,10 +73,26 @@ jobs:
           name: app-universal-foss-debug-${{ github.run_id }}
           path: app/build/outputs/apk/universalFoss/debug/*.apk
 
+      - name: Build Universal GMS Debug APK
+        if: ${{ !cancelled() }}
+        id: gms_build
+        run: ./gradlew --console=plain assembleUniversalGmsDebug --no-configuration-cache --warning-mode summary
+        env:
+          LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
+          LASTFM_SECRET: ${{ secrets.LASTFM_SECRET }}
+
+      - name: Upload GMS APK
+        if: ${{ !cancelled() && steps.gms_build.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-universal-gms-debug
+          path: app/build/outputs/apk/universalGms/debug/*.apk
+
       # Every module in the root build that has JVM tests. --continue runs all of them and reports every
       # failure at the end. Android instrumentation tests (app/src/androidTest) need an emulator and
       # JamLiveProbeTest needs JAM_LIVE_TEST plus network; both stay out of this step.
       - name: Run unit tests
+        if: ${{ !cancelled() }}
         run: |
           set -o pipefail
           ./gradlew --continue \
