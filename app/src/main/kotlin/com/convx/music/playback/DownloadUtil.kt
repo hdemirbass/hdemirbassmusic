@@ -201,6 +201,8 @@ class DownloadUtil(
             dataSpec.withStream(streamUrl)
         }
 
+    // Only called from the download ResolvingDataSource above, which ExoPlayer's DownloadManager runs
+    // on its download worker thread. The resolver API is synchronous, so blocking here is intended.
     private fun resolvePlaybackData(
         mediaId: String,
         preferAac: Boolean,
@@ -464,14 +466,21 @@ class DownloadUtil(
 
     /** Queues a best-quality copy of a downloaded song; the current copy stays until it is complete. */
     fun upgradeQuality(songId: String) {
-        val title = runBlocking(Dispatchers.IO) { database.songTitle(songId).orEmpty() }
-        val key = songId + UPGRADE_SUFFIX
-        DownloadService.sendAddDownload(
-            appContext,
-            ExoDownloadService::class.java,
-            DownloadRequest.Builder(key, key.toUri()).setCustomCacheKey(key).setData(title.toByteArray()).build(),
-            false,
-        )
+        // Called from a menu click on the main thread: read the title off it instead of blocking.
+        scope.launch {
+            runCatching {
+                val title = database.songTitle(songId).orEmpty()
+                val key = songId + UPGRADE_SUFFIX
+                DownloadService.sendAddDownload(
+                    appContext,
+                    ExoDownloadService::class.java,
+                    DownloadRequest.Builder(key, key.toUri()).setCustomCacheKey(key).setData(title.toByteArray()).build(),
+                    false,
+                )
+            }.onFailure {
+                Timber.e(it, "Download quality upgrade failed for $songId")
+            }
+        }
     }
 
     /** Swaps the finished upgrade in only when it is better than what is stored; otherwise drops it. */

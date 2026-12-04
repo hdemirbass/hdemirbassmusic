@@ -62,7 +62,7 @@ class DiscordRPC(
                 button2Text.ifEmpty { "Visit hdemirbassmusic" },
                 song
             )
-            buttonsList.add(resolvedText to "https://github.com/cosmictaserdev-creator/hdemirbassmusic")
+            buttonsList.add(resolvedText to "https://github.com/hdemirbass/hdemirbassmusic")
         }
 
         val type = when (activityType) {

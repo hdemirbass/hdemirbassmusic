@@ -194,8 +194,23 @@ android {
     lint {
         lintConfig = file("lint.xml")
         warningsAsErrors = false
-        abortOnError = false
         checkDependencies = false
+        // The existing findings are not baselined yet, so by default lint reports without failing the
+        // build. Once app/lint-baseline.xml is committed, -PlintStrict=true (or making it the default)
+        // fails the build only on new errors. To create or refresh the baseline on a machine with the
+        // Android SDK:
+        //   ./gradlew :app:updateLintBaseline -PlintUpdateBaseline=true --no-configuration-cache
+        // (or run :app:lintUniversalFossDebug -PlintUpdateBaseline=true once; lint writes the file and
+        // fails that first run on purpose). Review the file and commit it.
+        abortOnError = providers.gradleProperty("lintStrict").map { it.toBoolean() }.getOrElse(false)
+        val lintBaselineFile = file("lint-baseline.xml")
+        if (lintBaselineFile.isFile || providers.gradleProperty("lintUpdateBaseline").isPresent) {
+            baseline = lintBaselineFile
+        }
+        // CI uploads these from app/build/reports/lint-results-<variant>.*
+        htmlReport = true
+        xmlReport = true
+        sarifReport = true
     }
 
     androidResources {
@@ -394,6 +409,8 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.koin.test)
+    // Real org.json for JVM tests (the android.jar stubs return empty values); already resolved for :spotify.
+    testImplementation(libs.json)
     androidTestImplementation(libs.room.testing)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.core)

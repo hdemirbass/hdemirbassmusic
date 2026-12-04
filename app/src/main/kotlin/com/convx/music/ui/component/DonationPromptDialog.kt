@@ -51,6 +51,8 @@ private val MIN_DAYS_BETWEEN_PROMPTS = TimeUnit.DAYS.toMillis(30)
  */
 @Composable
 fun DonationPromptHost() {
+    // No donation target configured: never nag with buttons that cannot open anything.
+    if (DonationUpiUri.isBlank() && DonationKofiUrl.isBlank()) return
     val context = LocalContext.current
     val firstLaunch by rememberPreference(FirstLaunchTimestampKey, 0L)
     var lastShown by rememberPreference(DonationPromptLastShownKey, 0L)
