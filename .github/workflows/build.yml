@@ -96,6 +96,20 @@ jobs:
         run: |
           chmod +x gradlew
           sdkmanager "platforms;android-37" "build-tools;36.0.0" "ndk;27.0.12077973"
+      - name: Set up Rust for the Spotify native engine
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-linux-android
+
+      - name: Cache Spotify native build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: spotify/native
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --version 4.1.2 --locked
+
       - name: Prepare signing
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE }}
@@ -126,7 +140,7 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
           LASTFM_SECRET: ${{ secrets.LASTFM_SECRET }}
-        run: ./gradlew :app:assembleUniversalGmsRelease --no-configuration-cache --console=plain --warning-mode summary
+        run: ./gradlew :app:assembleUniversalGmsRelease -PrequireSpotifyNative=true --no-configuration-cache --console=plain --warning-mode summary
       - name: Verify APK and record build
         env:
           BUILD_COMMIT: ${{ github.sha }}
