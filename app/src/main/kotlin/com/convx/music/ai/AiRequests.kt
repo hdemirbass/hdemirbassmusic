@@ -68,7 +68,7 @@ object AiRequests {
             }
         } else {
             if (apiKey.isNotBlank()) builder.header("Authorization", "Bearer ${apiKey.trim()}")
-            builder.header("HTTP-Referer", "https://github.com/cosmictaserdev-creator/hdemirbassmusic").header("X-Title", "hdemirbassmusic")
+            builder.header("HTTP-Referer", "https://github.com/hdemirbass/hdemirbassmusic").header("X-Title", "hdemirbassmusic")
             buildJsonObject {
                 if (model.isNotBlank()) put("model", model)
                 put("messages", buildJsonArray {

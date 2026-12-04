@@ -30,14 +30,35 @@ pluginManagement {
     }
 }
 
+// Dependency verification (gradle/verification-metadata.xml) is not enabled yet. Generate it on a machine
+// with the Android SDK by resolving every build path CI uses, then review and commit the file:
+//   ./gradlew --write-verification-metadata sha256 assembleUniversalFossDebug assembleUniversalGmsRelease \
+//       :app:testUniversalFossDebugUnitTest :app:lintUniversalFossDebug --no-configuration-cache
+// Never write it by hand: a missing checksum fails every build.
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
 
     repositories {
         google()
         mavenCentral()
-        maven { setUrl("https://jitpack.io") }
-        maven { setUrl("https://maven.aliyun.com/repository/public") }
+        // JitPack builds arbitrary GitHub repositories, so it may only serve the groups this project
+        // actually pulls from it: com.github.* (NewPipeExtractor, ucrop, smooth-corner-rect,
+        // Jetpack_SF_Symbols, TeamNewPipe:nanojson) and net.newpipe, the groupId NewPipeExtractor's own
+        // publication declares. Everything else must come from Google or Maven Central.
+        maven {
+            setUrl("https://jitpack.io")
+            content {
+                includeGroupByRegex("com\\.github\\..*")
+                includeGroup("net.newpipe")
+            }
+        }
+        // Legacy JCenter mirror, kept only as a fallback for the same com.github.* namespace (JitPack
+        // has served broken builds before, e.g. the empty tinypinyin jar now vendored in app/libs).
+        // It must never shadow Google or Maven Central artifacts.
+        maven {
+            setUrl("https://maven.aliyun.com/repository/public")
+            content { includeGroupByRegex("com\\.github\\..*") }
+        }
     }
 }
 

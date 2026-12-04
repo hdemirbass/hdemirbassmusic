@@ -2,10 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <instrumentation
         android:name="com.hdemirbassmusic.music.network.NetworkSecurityInstrumentation"
-        android:targetPackage="com.hdemirbassmusic.music.debug"
+        android:targetPackage="com.hdemirbass.musicc.debug"
         android:label="Network security regression checks" />
     <instrumentation
         android:name="com.hdemirbassmusic.music.db.RoomMigrationTestRunner"
-        android:targetPackage="com.hdemirbassmusic.music.debug"
+        android:targetPackage="com.hdemirbass.musicc.debug"
         android:label="Room migration tests" />
 </manifest>

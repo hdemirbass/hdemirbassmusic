@@ -2,7 +2,7 @@
  * hdemirbassmusic Project (C) 2026
  * Licensed under GPL-3.0 | See git history for contributors
  */
-// Ported from cosmictaserdev-creator/hdemirbassmusic (https://github.com/cosmictaserdev-creator/hdemirbassmusic), GPL-3.0.
+// Part of hdemirbassmusic (https://github.com/hdemirbass/hdemirbassmusic), GPL-3.0.
 
 package com.hdemirbassmusic.music.applecanvas
 
