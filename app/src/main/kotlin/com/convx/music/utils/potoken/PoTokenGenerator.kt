@@ -1,5 +1,6 @@
 package com.hdemirbassmusic.music.utils.potoken
 
+import android.os.Looper
 import android.webkit.CookieManager
 import com.hdemirbassmusic.music.utils.cipher.CipherDeobfuscator
 import kotlinx.coroutines.Dispatchers
@@ -20,9 +21,19 @@ class PoTokenGenerator {
     private var webPoTokenStreamingPot: String? = null
     private var webPoTokenGenerator: PoTokenWebView? = null
 
-    // Sync wrapper kept: some callers resolve playback off a suspend context.
+    // Sync wrapper kept for non-suspend callers on background threads.
     // Prefer getWebClientPoTokenSuspend from coroutines — same logic, no thread block.
+    @Deprecated(
+        "Blocks the calling thread; use getWebClientPoTokenSuspend.",
+        ReplaceWith("getWebClientPoTokenSuspend(videoId, sessionId)"),
+    )
     fun getWebClientPoToken(videoId: String, sessionId: String): PoTokenResult? {
+        // Token generation hops to Dispatchers.Main for the WebView. Blocking the main thread here
+        // would deadlock it, so main-thread callers get no token (same as an unsupported WebView).
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            Timber.tag(TAG).e("getWebClientPoToken called on the main thread; use getWebClientPoTokenSuspend")
+            return null
+        }
         return try {
             runBlocking { getWebClientPoTokenSuspend(videoId, sessionId) }
         } catch (e: Exception) {
