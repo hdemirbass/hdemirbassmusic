@@ -74,7 +74,16 @@ jobs:
         run: |
           VERSION=$(sed -n 's/^VERSION_MAJOR=//p' version.properties).$(sed -n 's/^VERSION_MINOR=//p' version.properties).$(sed -n 's/^VERSION_PATCH=//p' version.properties)
           TAG="${{ github.event.inputs.tag || github.ref_name }}"
-          test "${TAG#v}" = "$VERSION"
+          # Shaly releases are tagged v<version>-shaly (any letter case); the suffix only names the channel.
+          TAG_VERSION="${TAG#v}"
+          CHANNEL=stable
+          DISPLAY_VERSION="$VERSION"
+          if [[ "${TAG_VERSION,,}" == *-shaly ]]; then
+            TAG_VERSION="${TAG_VERSION%-*}"
+            CHANNEL=shaly
+            DISPLAY_VERSION="${VERSION}-Shaly"
+          fi
+          test "$TAG_VERSION" = "$VERSION"
           VERSION_CODE=$(python3 -c 'import sys; a,b,c=(int(v) for v in sys.argv[1].split(".")); print((a*10000+b*100+c)*10000+9999)' "$VERSION")
           cp app/build/outputs/apk/universalGms/release/*.apk hdemirbassmusic-universal-gms.apk
           cp app/build/outputs/apk/arm32Gms/release/*.apk hdemirbassmusic-arm32-gms.apk
@@ -82,7 +91,7 @@ jobs:
           cp app/build/outputs/apk/arm32Foss/release/*.apk hdemirbassmusic-arm32-foss.apk
           IMAGE_ARGS=()
           if [ -n "${UPDATER_IMAGE_URL:-}" ]; then IMAGE_ARGS+=(--image "$UPDATER_IMAGE_URL"); fi
-          python3 tools/publish_updater_metadata.py --version "$VERSION" --version-code "$VERSION_CODE" --release-notes ".github/release-notes/$TAG.md" --output updater.json "${IMAGE_ARGS[@]}" hdemirbassmusic-universal-gms.apk hdemirbassmusic-arm32-gms.apk hdemirbassmusic-universal-foss.apk hdemirbassmusic-arm32-foss.apk
+          python3 tools/publish_updater_metadata.py --version "$VERSION" --display-version "$DISPLAY_VERSION" --channel "$CHANNEL" --version-code "$VERSION_CODE" --release-notes ".github/release-notes/$TAG.md" --output updater.json "${IMAGE_ARGS[@]}" hdemirbassmusic-universal-gms.apk hdemirbassmusic-arm32-gms.apk hdemirbassmusic-universal-foss.apk hdemirbassmusic-arm32-foss.apk
 
       - name: Upload APKs and updater metadata to Release
         env:
