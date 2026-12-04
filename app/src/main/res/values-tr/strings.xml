@@ -348,6 +348,7 @@
     <string name="backup_create_success">Yedekleme başarıyla oluşturuldu</string>
     <string name="backup_create_failed">Yedekleme oluşturulamadı</string>
     <string name="restore_failed">Yedekleme geri yüklenemedi</string>
+    <string name="restore_newer_backup">Bu yedek daha yeni bir uygulama sürümüyle oluşturulmuş. Geri yüklemeden önce uygulamayı güncelleyin.</string>
 
     <string name="discord_integration">Discord Entegrasyonu</string>
     hdemirbassmusic, Discord hesabınızın durumunu ayarlamak için KizzyRPC kütüphanesini kullanır. Bu, Discord\'un Hizmet Şartları\'nın ihlali olarak kabul edilebilecek Discord Geçit bağlantısının kullanılmasını gerektirir. Fakat kullanıcı hesaplarının bu nedenle askıya alındığı bilinen bir örnek yoktur. Riski size ait olmak üzere kullanın. \n \nhdemirbassmusic yalnızca belirtecinizi çıkarır ve diğer her şey yerel olarak saklanır.

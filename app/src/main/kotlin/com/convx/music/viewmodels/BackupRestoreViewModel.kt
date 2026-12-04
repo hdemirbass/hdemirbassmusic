@@ -7,14 +7,13 @@ package com.hdemirbassmusic.music.viewmodels
 
 import android.content.Context
 import android.content.Intent
-import android.database.sqlite.SQLiteDatabase as AndroidSQLiteDatabase
 import android.net.Uri
 import android.widget.Toast
 import androidx.lifecycle.ViewModel
 import com.hdemirbassmusic.music.MainActivity
 import com.hdemirbassmusic.music.R
 import com.hdemirbassmusic.music.db.InternalDatabase
-import com.hdemirbassmusic.music.db.INTERNAL_DATABASE_VERSION
+import com.hdemirbassmusic.music.db.DatabaseBackup
 import com.hdemirbassmusic.music.db.MusicDatabase
 import com.hdemirbassmusic.music.db.entities.ArtistEntity
 import com.hdemirbassmusic.music.db.entities.Song
@@ -32,7 +31,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import timber.log.Timber
 import java.io.File
-import java.io.FileInputStream
 import java.io.InputStream
 import java.nio.file.Files
 import java.util.zip.ZipEntry
@@ -56,19 +54,27 @@ class BackupRestoreViewModel(
 ) : ViewModel() {
     fun backup(context: Context, uri: Uri) {
         runCatching {
-            context.applicationContext.contentResolver.openOutputStream(uri)?.use {
+            val destination = context.applicationContext.contentResolver.openOutputStream(uri)
+                ?: error("Could not open backup destination")
+            destination.use {
                 it.buffered().zipOutputStream().use { outputStream ->
-                    (context.filesDir / "datastore" / SETTINGS_FILENAME).inputStream().buffered()
-                        .use { inputStream ->
-                            outputStream.putNextEntry(ZipEntry(SETTINGS_FILENAME))
+                    val settingsFile = context.filesDir / "datastore" / SETTINGS_FILENAME
+                    outputStream.putNextEntry(ZipEntry(SETTINGS_FILENAME))
+                    if (settingsFile.exists()) {
+                        settingsFile.inputStream().buffered().use { inputStream -> inputStream.copyTo(outputStream) }
+                    }
+                    // An absent DataStore file represents the valid empty preferences protobuf.
+                    val snapshot = File.createTempFile("backup-database-", ".db", context.cacheDir)
+                    try {
+                        runBlocking(Dispatchers.IO) {
+                            DatabaseBackup.snapshot(database.openHelper.writableDatabase, snapshot)
+                        }
+                        snapshot.inputStream().use { inputStream ->
+                            outputStream.putNextEntry(ZipEntry(InternalDatabase.DB_NAME))
                             inputStream.copyTo(outputStream)
                         }
-                    runBlocking(Dispatchers.IO) {
-                        database.checkpoint()
-                    }
-                    FileInputStream(database.openHelper.writableDatabase.path).use { inputStream ->
-                        outputStream.putNextEntry(ZipEntry(InternalDatabase.DB_NAME))
-                        inputStream.copyTo(outputStream)
+                    } finally {
+                        snapshot.delete()
                     }
                     // Background media is stored as files; DataStore saves only its path.
                     context.filesDir.listFiles { file -> file.name.startsWith(HOME_BACKGROUND_FILE_PREFIX) }
@@ -123,14 +129,16 @@ class BackupRestoreViewModel(
                     BackupArchiveStagedSettingsValidator.validate(it.stagedFile)
                 }
                 stagedFiles.values.firstOrNull { it.destinationFile.canonicalFile == databaseFile.canonicalFile }
-                    ?.let { validateStagedDatabase(appContext, it.stagedFile) }
+                    ?.let { runBlocking(Dispatchers.IO) { BackupDatabaseValidator.validate(appContext, it.stagedFile) } }
 
                 if (stagedFiles.values.any { it.destinationFile.canonicalFile == databaseFile.canonicalFile }) {
                     appContext.stopService(Intent(appContext, MusicService::class.java))
-                    runBlocking(Dispatchers.IO) { database.checkpoint() }
                     com.hdemirbassmusic.music.utils.CrashHandler.databaseCloseExpected = true
                     databaseClosed = true
                     database.close()
+                    // stopService is asynchronous (and a bound service can remain alive). Closing Room
+                    // first prevents further Room writes; flush its last WAL before removing sidecars.
+                    runBlocking(Dispatchers.IO) { DatabaseBackup.checkpointClosedDatabase(databaseFile) }
                     deleteDatabaseSidecars(databaseFile, required = true)
                 }
 
@@ -152,7 +160,8 @@ class BackupRestoreViewModel(
         }.onFailure {
             reportException(it)
             Timber.tag("RESTORE").e(it, "Restore failed")
-            Toast.makeText(context, R.string.restore_failed, Toast.LENGTH_SHORT).show()
+            val message = if (it is NewerBackupSchemaException) R.string.restore_newer_backup else R.string.restore_failed
+            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
             if (databaseClosed || restoreCommitted) {
                 restartApplication(context.applicationContext)
                 exitProcess(0)
@@ -175,23 +184,24 @@ class BackupRestoreViewModel(
                     Timber.tag("RESTORE").i("Skipping unexpected entry: $entryName")
                     return
                 }
-                val fileName = BackupArchiveEntryPolicy.backgroundFileName(entryName)
-                if (fileName == null) {
+                val destination = BackupArchiveEntryPolicy.backgroundDestination(context.filesDir, entryName)
+                if (destination == null) {
                     Timber.tag("RESTORE").w("Skipping invalid home background entry: $entryName")
                     return
                 }
-                context.filesDir.resolve(fileName)
+                destination
             }
         }
 
         val canonicalDestination = destinationFile.canonicalFile
-        val replacement = stagedFiles[canonicalDestination] ?: run {
+        check(canonicalDestination !in stagedFiles) { "Duplicate backup entry: $entryName" }
+        val replacement = run {
             val parent = canonicalDestination.parentFile ?: error("Restore destination has no parent")
             check(parent.isDirectory || parent.mkdirs()) { "Could not create restore directory: $parent" }
             val stagedFile = Files.createTempFile(
                 parent.toPath(),
                 "hdemirbassmusic-restore-${canonicalDestination.name}-",
-                ".staged",
+                if (entryName == SETTINGS_FILENAME) BackupArchiveStagedSettingsValidator.STAGED_SUFFIX else ".staged",
             ).toFile()
             StagedFileReplacement(stagedFile, canonicalDestination).also {
                 stagedFiles[canonicalDestination] = it
@@ -201,37 +211,6 @@ class BackupRestoreViewModel(
         Timber.tag("RESTORE").i("Staging archive entry: $entryName")
         replacement.stagedFile.outputStream().buffered().use { outputStream ->
             inputStream.copyTo(outputStream)
-        }
-    }
-
-    private fun validateStagedDatabase(context: Context, stagedFile: File) {
-        val source = AndroidSQLiteDatabase.openDatabase(
-            stagedFile.absolutePath,
-            null,
-            AndroidSQLiteDatabase.OPEN_READONLY,
-        )
-        val sourceVersion = try {
-            source.version
-        } finally {
-            source.close()
-        }
-        require(sourceVersion in 1..INTERNAL_DATABASE_VERSION) {
-            "Unsupported backup database version: $sourceVersion"
-        }
-
-        val stagedDatabase = InternalDatabase.newInstance(
-            context = context,
-            databaseName = stagedFile.name,
-            allowDestructiveMigrationOnDowngrade = false,
-        )
-        try {
-            val migratedVersion = stagedDatabase.openHelper.writableDatabase.version
-            check(migratedVersion == INTERNAL_DATABASE_VERSION) {
-                "Backup database did not migrate to version $INTERNAL_DATABASE_VERSION"
-            }
-            runBlocking(Dispatchers.IO) { stagedDatabase.checkpoint() }
-        } finally {
-            stagedDatabase.close()
         }
     }
 

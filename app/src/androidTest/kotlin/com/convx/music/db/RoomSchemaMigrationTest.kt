@@ -33,7 +33,6 @@ class RoomSchemaMigrationTest {
             val migratedDatabase = InternalDatabase.newInstance(
                 context = context,
                 databaseName = databaseName,
-                allowDestructiveMigrationOnDowngrade = false,
             )
             try {
                 val database = migratedDatabase.openHelper.writableDatabase
@@ -84,14 +83,13 @@ class RoomSchemaMigrationTest {
             val candidate = InternalDatabase.newInstance(
                 context = context,
                 databaseName = databaseName,
-                allowDestructiveMigrationOnDowngrade = false,
             )
             try {
                 try {
                     candidate.openHelper.writableDatabase
                     fail("A future backup schema must not be destructively downgraded")
                 } catch (expected: IllegalStateException) {
-                    // The staging configuration deliberately has no downgrade fallback.
+                    // Neither the live nor staging database has a destructive downgrade fallback.
                 }
             } finally {
                 candidate.close()
