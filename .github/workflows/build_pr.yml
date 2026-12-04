@@ -67,13 +67,51 @@ jobs:
           path: app/build/reports/lint-results-*
           if-no-files-found: ignore
 
-      - name: Test network storage and playback routing
-        run: |
-          ./gradlew :network-storage-core:desktopTest :network-storage-transports:desktopTest :network-storage-presentation:desktopTest --no-configuration-cache --console=plain
-          ./gradlew :app:testUniversalFossDebugUnitTest --tests com.hdemirbassmusic.music.playback.NetworkPlaybackRoutingTest --no-configuration-cache --console=plain
-
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: app-universal-foss-debug-${{ github.run_id }}
           path: app/build/outputs/apk/universalFoss/debug/*.apk
+
+      # Every module in the root build that has JVM tests. --continue runs all of them and reports every
+      # failure at the end. Android instrumentation tests (app/src/androidTest) need an emulator and
+      # JamLiveProbeTest needs JAM_LIVE_TEST plus network; both stay out of this step.
+      - name: Run unit tests
+        run: >-
+          ./gradlew --continue
+          :app:testUniversalFossDebugUnitTest
+          :artwork:testDebugUnitTest
+          :spine:testDebugUnitTest
+          :spotify:testDebugUnitTest
+          :canvas:test
+          :innertube:desktopTest
+          :lyrics-core:desktopTest
+          :lyrics-data:desktopTest
+          :canvas-core:desktopTest
+          :playback-core:desktopTest
+          :playback-presentation:desktopTest
+          :history-core:desktopTest
+          :library-core:desktopTest
+          :library-data:desktopTest
+          :search-core:desktopTest
+          :account-presentation:desktopTest
+          :catalog-presentation:desktopTest
+          :design-system:desktopTest
+          :listen-together-core:desktopTest
+          :modules-core:desktopTest
+          :network-storage-core:desktopTest
+          :network-storage-transports:desktopTest
+          :network-storage-presentation:desktopTest
+          --no-configuration-cache --console=plain
+
+      - name: Annotate failed tests
+        if: failure()
+        run: python3 tools/ci/report_junit_failures.py
+
+      - name: Upload unit test reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-reports-pr-${{ github.run_id }}
+          path: '**/build/reports/tests/'
+          if-no-files-found: ignore
