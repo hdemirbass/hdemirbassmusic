@@ -348,6 +348,9 @@
     <string name="backup_create_success">Yedekleme başarıyla oluşturuldu</string>
     <string name="backup_create_failed">Yedekleme oluşturulamadı</string>
     <string name="restore_failed">Yedekleme geri yüklenemedi</string>
+    <string name="lyrics_import_lrc">LRC içe aktar</string>
+    <string name="lyrics_import_success">Şarkı sözleri içe aktarıldı</string>
+    <string name="lyrics_import_failed">Şarkı sözleri içe aktarılamadı</string>
     <string name="restore_newer_backup">Bu yedek daha yeni bir uygulama sürümüyle oluşturulmuş. Geri yüklemeden önce uygulamayı güncelleyin.</string>
 
     <string name="discord_integration">Discord Entegrasyonu</string>

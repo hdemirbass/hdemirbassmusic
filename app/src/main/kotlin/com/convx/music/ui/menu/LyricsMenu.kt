@@ -12,6 +12,8 @@ import android.app.SearchManager
 import android.content.Intent
 import android.content.res.Configuration
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -51,6 +53,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -89,6 +92,10 @@ import com.hdemirbassmusic.music.constants.OpenRouterBaseUrlKey
 import com.hdemirbassmusic.music.constants.OpenRouterModelKey
 import com.hdemirbassmusic.music.constants.DeeplFormalityKey
 import com.hdemirbassmusic.music.lyrics.LyricsTranslationHelper
+import com.hdemirbassmusic.music.lyrics.LocalLyricsReader
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.hdemirbassmusic.music.utils.rememberPreference
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
@@ -104,6 +111,27 @@ fun LyricsMenu(
 ) {
     val context = LocalContext.current
     val database = LocalDatabase.current.get()
+    val importScope = rememberCoroutineScope()
+    var importSongId by rememberSaveable { mutableStateOf<String?>(null) }
+    val importLrc = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val songId = importSongId
+        importSongId = null
+        if (uri != null && songId != null) {
+            importScope.launch {
+                val text = withContext(Dispatchers.IO) {
+                    runCatching { context.contentResolver.openInputStream(uri)?.use(LocalLyricsReader::readText) }.getOrNull()
+                }
+                if (text == null) {
+                    Toast.makeText(context, R.string.lyrics_import_failed, Toast.LENGTH_SHORT).show()
+                } else {
+                    withContext(Dispatchers.IO) {
+                        database.withTransaction { upsert(LyricsEntity(songId, text, "Local LRC")) }
+                    }
+                    Toast.makeText(context, R.string.lyrics_import_success, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
     
     val openRouterApiKey by rememberPreference(OpenRouterApiKey, "")
     val deeplApiKey by rememberPreference(DeeplApiKey, "")
@@ -132,21 +160,16 @@ fun LyricsMenu(
     }
 
     if (showEditDialog) {
+        val editSongId = remember { mediaMetadataProvider().id }
         TextFieldDialog(
             onDismiss = { showEditDialog = false },
             icon = { SymbolIcon(symbol = sf("pencil"), contentDescription = null) },
             title = { Text(text = mediaMetadataProvider().title) },
             initialTextFieldValue = TextFieldValue(lyricsProvider()?.lyrics.orEmpty()),
             singleLine = false,
-            onDone = {
+            onDone = { text ->
                 database.query {
-                    upsert(
-                        LyricsEntity(
-                            id = mediaMetadataProvider().id,
-                            lyrics = it,
-                            provider = lyricsProvider()?.provider ?: "Manual",
-                        ),
-                    )
+                    upsert(LyricsEntity(id = editSongId, lyrics = text, provider = "Manual"))
                 }
             },
         )
@@ -407,6 +430,16 @@ fun LyricsMenu(
                         onClick = {
                             showEditDialog = true
                         }
+                    ),
+                    NewAction(
+                        icon = {
+                            SymbolIcon(symbol = sf("doc.text"), contentDescription = null, size = 28.dp, tint = AppTheme.colorScheme.onSurfaceVariant)
+                        },
+                        text = stringResource(R.string.lyrics_import_lrc),
+                        onClick = {
+                            importSongId = mediaMetadataProvider().id
+                            importLrc.launch(arrayOf("*/*"))
+                        },
                     ),
                     NewAction(
                         icon = {
