@@ -212,23 +212,36 @@ jobs:
         run: |
           post() {
             local label="$1" log="$2"
+            touch "$log"
             {
               echo "### CI diagnostics: $label"
               if grep -q "BUILD SUCCESSFUL" "$log" 2>/dev/null; then
                 echo "BUILD SUCCESSFUL"
-              else
-                echo '<details open><summary>Failure output</summary>'
+              elif grep -q "Instrumentation failed" "$log" 2>/dev/null; then
+                echo '<details open><summary>Instrumentation failure output</summary>'
                 echo ''
                 echo '```'
-                grep -E "^e: |error:|FAILURE:|What went wrong|Caused by:|FAILED|INSTRUMENTATION_STATUS|Instrumentation failed|Error in" "$log" | head -60
-                echo ''
-                echo "--- last 100 lines ---"
-                tail -n 100 "$log"
+                grep -E "INSTRUMENTATION_STATUS|Error in|Instrumentation failed|ADB" "$log" | head -50
                 echo '```'
                 echo '</details>'
+              else
+                echo "Script completed. Per-test results:"
+                echo '```'
+                grep -E "^OK \(|Time: [0-9]" "$log" | tail -50
+                echo ''
+                echo "--- last 60 lines ---"
+                tail -n 60 "$log"
+                echo '```'
               fi
             } > /tmp/body.md
-            gh pr comment 10 --repo hdemirbass/hdemirbassmusic --body-file /tmp/body.md || true
+            for attempt in 1 2 3; do
+              if gh pr comment 10 --repo hdemirbass/hdemirbassmusic --body-file /tmp/body.md; then
+                break
+              fi
+              echo "Comment attempt $attempt failed; retrying in 20s"
+              sleep 20
+            done || true
           }
           post "room proof build step" /tmp/proof-build.log
+          sleep 10
           post "room proof emulator phase" /tmp/proof-emulator.log

@@ -86,7 +86,7 @@ class BackupManifestRoundTripTest {
         readBack.forEach { (name, bytes) ->
             val expected = restoredManifest!!.entryFor(name)
             assertNotNull(expected)
-            val actual = bytes.inputStream().use(::manifestEntry)
+            val actual = bytes.inputStream().use { manifestEntry(name, it) }
             assertEquals(expected, actual)
         }
     }
@@ -103,7 +103,7 @@ class BackupManifestRoundTripTest {
 
         val corrupted = "database-payl0ad".toByteArray(Charsets.UTF_8)
         val recorded = manifest.entryFor("song.db")!!
-        val actual = corrupted.inputStream().use(::manifestEntry)
+        val actual = corrupted.inputStream().use { manifestEntry("song.db", it) }
         assertTrue(recorded.sizeBytes != actual.sizeBytes || recorded.sha256 != actual.sha256)
     }
 
@@ -124,8 +124,8 @@ class BackupManifestRoundTripTest {
 
     @Test
     fun digesterEntriesMatchForIdenticalContent() {
-        val first = "same-bytes".toByteArray().inputStream().use(::manifestEntry)
-        val second = "same-bytes".toByteArray().inputStream().use(::manifestEntry)
+        val first = "same-bytes".toByteArray().inputStream().use { manifestEntry("a", it) }
+        val second = "same-bytes".toByteArray().inputStream().use { manifestEntry("a", it) }
         assertEquals(first, second)
         assertTrue(first.sha256.length == 64)
     }
