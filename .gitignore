@@ -97,9 +97,10 @@ output-metadata.json
 # VS Code
 .vscode/
 
-# Binary files and core dumps
+# Binary files and core dumps (keep the source module directory visible)
 /core
 /core.*
+!/core/
 *.so
 *.bin
 .env
