@@ -597,5 +597,5 @@ class BackupRestoreViewModel(
 /** App identity for the manifest; read once so the backup does not touch Android APIs mid-write. */
 private object BuildConfigHolder {
     val appVersionName: String = com.hdemirbassmusic.music.BuildConfig.VERSION_NAME
-    val appVersionCode: Long = com.hdemirbassmusic.music.BuildConfig.LONG_VERSION_CODE
+    val appVersionCode: Long = com.hdemirbassmusic.music.BuildConfig.VERSION_CODE.toLong()
 }
