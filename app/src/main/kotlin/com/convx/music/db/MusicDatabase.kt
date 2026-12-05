@@ -164,7 +164,6 @@ abstract class InternalDatabase : RoomDatabase() {
         fun newInstance(
             context: Context,
             databaseName: String = DB_NAME,
-            allowDestructiveMigrationOnDowngrade: Boolean = true,
         ): MusicDatabase =
             MusicDatabase(
                 delegate =
@@ -182,11 +181,6 @@ abstract class InternalDatabase : RoomDatabase() {
                         MIGRATION_35_36,
                         MIGRATION_39_40,
                     )
-                    .apply {
-                        if (allowDestructiveMigrationOnDowngrade) {
-                            fallbackToDestructiveMigrationOnDowngrade()
-                        }
-                    }
                     .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
                     .setTransactionExecutor(java.util.concurrent.Executors.newSingleThreadExecutor())
                     .setQueryExecutor(java.util.concurrent.Executors.newFixedThreadPool(4))

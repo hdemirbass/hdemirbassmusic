@@ -59,8 +59,7 @@ captures/
 *.jks
 *.keystore
 app/persistent-debug.keystore
-# ^^^ think twice before removing this gitignore, it became so FUCKING
-# annoying to unstage this file every time i want to commit stuff
+# Keep the persistent debug signing key local.
 
 # External native build folder generated in Android Studio 2.2 and later
 .externalNativeBuild

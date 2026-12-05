@@ -32,10 +32,14 @@ class CrashHandler private constructor(
             Timber.tag("CrashHandler").w(throwable, "Foreground service start refused by platform — ignoring, not crashing")
             return
         }
-        // Restore closes Room and exits after replacing the database file.
-        // Ignore queries still in flight against the closed database.
-        if (databaseCloseExpected && throwable is android.database.SQLException) {
-            Timber.tag("CrashHandler").w(throwable, "SQLException during expected restore DB close — ignoring, process is already exiting")
+        // Restore closes Room and exits after replacing the database file. Ignore queries
+        // still in flight against the closed database. Room surfaces closed-pool access as
+        // IllegalStateException ("Cannot perform this operation because the connection pool
+        // has been closed") just as often as as SQLException; both must be swallowed or the
+        // process dies between the database close and the file commit, and the restore
+        // never completes.
+        if (databaseCloseExpected && (throwable is android.database.SQLException || throwable is IllegalStateException)) {
+            Timber.tag("CrashHandler").w(throwable, "Database access during expected restore close — ignoring, process is already exiting")
             return
         }
         try {
