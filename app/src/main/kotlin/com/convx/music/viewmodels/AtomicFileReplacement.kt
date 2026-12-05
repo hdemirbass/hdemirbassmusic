@@ -8,6 +8,8 @@ import java.nio.file.StandardCopyOption
 internal data class StagedFileReplacement(
     val stagedFile: File,
     val destinationFile: File,
+    /** Original zip entry name; null in direct unit tests that stage without an archive. */
+    val entryName: String? = null,
 )
 
 /** Replaces a set of files and restores every original if any replacement fails. */
