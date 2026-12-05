@@ -168,7 +168,7 @@ jobs:
   room-proof:
     name: Diagnose Room migration proof (emulator phase)
     runs-on: ubuntu-22.04
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v5
@@ -195,7 +195,19 @@ jobs:
         run: |
           set -o pipefail
           ./gradlew :app:assembleUniversalFossDebug :app:assembleUniversalFossDebugAndroidTest -PhdemirbassmusicTestRunner=com.hdemirbassmusic.music.db.RoomMigrationTestRunner --no-configuration-cache --console=plain 2>&1 | tee /tmp/proof-build.log
+      - name: Probe emulator environment
+        run: |
+          {
+            echo "nproc: $(nproc)"
+            free -h | head -2
+            df -h / | tail -1
+            echo "ANDROID_HOME=$ANDROID_HOME"
+            ls -l /dev/kvm || echo "/dev/kvm MISSING"
+            egrep -c "(vmx|svm)" /proc/cpuinfo || echo "no vmx/svm cpu flags"
+            sdkmanager --list_installed 2>/dev/null | grep -E "system-images|emulator|platform-tools" || echo "(sdkmanager query empty)"
+          } 2>&1 | tee /tmp/proof-env.log
       - name: Run schema migration on Android emulator
+        id: emulator
         continue-on-error: true
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -204,44 +216,103 @@ jobs:
           arch: x86_64
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -cores 1 -memory 3072
           disable-animations: true
-          script: bash .github/scripts/run-room-migration-proof.sh 2>&1 | tee /tmp/proof-emulator.log
+          script: |
+            { echo "DIAG: proof script starting at $(date -u +%H:%M:%S)"; bash .github/scripts/run-room-migration-proof.sh || echo "DIAG: proof script FAILED exit=$?"; } 2>&1 | tee /tmp/proof-emulator.log
+      - name: Manual emulator boot probe (captures emulator stderr)
+        if: always() && steps.emulator.outcome == 'failure'
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          AVDM="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
+          {
+            echo "sdkmanager present: $(test -x "$SDKM" && echo yes || echo NO)"
+            yes | timeout 300 "$SDKM" --licenses >/dev/null 2>&1 || true
+            timeout 900 "$SDKM" --install "system-images;android-29;default;x86_64" "emulator" "platform-tools" 2>&1 | tail -5 || echo "(sdkmanager install exited nonzero)"
+            echo "--- avdmanager create avd ---"
+            echo no | "$AVDM" create avd -n probeavd -k "system-images;android-29;default;x86_64" -d pixel --force 2>&1 | tail -5 || echo "(avdmanager create exited nonzero)"
+          } 2>&1 | tee /tmp/manual-probe.log
+          boot_attempt() {
+            local tag="$1" cores="$2" mem="$3" wait_secs="$4"
+            echo "=== boot attempt $tag: cores=$cores mem=$mem start $(date -u +%H:%M:%S) ===" | tee -a /tmp/manual-probe.log
+            adb start-server >/dev/null 2>&1 || true
+            "$ANDROID_HOME/emulator/emulator" @probeavd -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -cores "$cores" -memory "$mem" -no-snapshot -verbose > "/tmp/emu-$tag.log" 2>&1 &
+            local emu_pid=$!
+            local waited=0 boot=""
+            while [ "$waited" -lt "$wait_secs" ]; do
+              sleep 10
+              waited=$((waited+10))
+              boot=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r" || true)
+              echo "t=${waited}s boot_completed=\"$boot\"" | tee -a /tmp/manual-probe.log
+              if [ "$boot" = "1" ]; then
+                echo "BOOT COMPLETED ($tag) after ${waited}s" | tee -a /tmp/manual-probe.log
+                kill "$emu_pid" 2>/dev/null || true
+                return 0
+              fi
+            done
+            echo "BOOT NOT COMPLETED ($tag) after ${waited}s — emulator stderr tail:" | tee -a /tmp/manual-probe.log
+            tail -n 40 "/tmp/emu-$tag.log" | tee -a /tmp/manual-probe.log
+            kill "$emu_pid" 2>/dev/null || true
+            sleep 3
+            return 1
+          }
+          boot_attempt a 1 3072 540 || boot_attempt b 2 4096 540 || true
+          echo "=== boot probe done $(date -u +%H:%M:%S) ===" | tee -a /tmp/manual-probe.log
       - name: Post results to PR
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           post() {
-            local label="$1" log="$2"
-            touch "$log"
-            {
-              echo "### CI diagnostics: $label"
-              if grep -q "BUILD SUCCESSFUL" "$log" 2>/dev/null; then
-                echo "BUILD SUCCESSFUL"
-              elif grep -q "Instrumentation failed" "$log" 2>/dev/null; then
-                echo '<details open><summary>Instrumentation failure output</summary>'
-                echo ''
-                echo '```'
-                grep -E "INSTRUMENTATION_STATUS|Error in|Instrumentation failed|ADB" "$log" | head -50
-                echo '```'
-                echo '</details>'
-              else
-                echo "Script completed. Per-test results:"
-                echo '```'
-                grep -E "^OK \(|Time: [0-9]" "$log" | tail -50
-                echo ''
-                echo "--- last 60 lines ---"
-                tail -n 60 "$log"
-                echo '```'
-              fi
-            } > /tmp/body.md
+            local body_file="$1"
             for attempt in 1 2 3; do
-              if gh pr comment 10 --repo hdemirbass/hdemirbassmusic --body-file /tmp/body.md; then
+              if gh pr comment 10 --repo hdemirbass/hdemirbassmusic --body-file "$body_file"; then
                 break
               fi
               echo "Comment attempt $attempt failed; retrying in 20s"
               sleep 20
             done || true
+            sleep 10
           }
-          post "room proof build step" /tmp/proof-build.log
-          sleep 10
-          post "room proof emulator phase" /tmp/proof-emulator.log
+          {
+            echo "### CI diagnostics: room proof build step"
+            if grep -q "BUILD SUCCESSFUL" /tmp/proof-build.log 2>/dev/null; then
+              echo "BUILD SUCCESSFUL"
+            else
+              echo '<details open><summary>Failure output</summary>'
+              echo ''
+              echo '```'
+              tail -n 80 /tmp/proof-build.log 2>/dev/null || echo "(log missing)"
+              echo '```'
+              echo '</details>'
+            fi
+          } > /tmp/c1.md
+          {
+            echo "### CI diagnostics: room proof environment + action emulator phase"
+            echo ''
+            echo '```'
+            cat /tmp/proof-env.log 2>/dev/null || echo "(env log missing)"
+            echo '```'
+            echo ''
+            if [ -s /tmp/proof-emulator.log ]; then
+              ok_count=$(grep -cE "^OK \(" /tmp/proof-emulator.log || true)
+              echo "Proof script DID start. 'OK (N tests)' markers: ${ok_count:-0} (expect 42)."
+              echo ''
+              echo '```'
+              grep -E "^OK \(|DIAG:|Instrumentation failed|Time: " /tmp/proof-emulator.log | head -60 || true
+              echo ''
+              echo "--- last 40 lines ---"
+              tail -n 40 /tmp/proof-emulator.log
+              echo '```'
+            else
+              echo "**PROOF SCRIPT NEVER STARTED** — the emulator action failed before executing the script (boot/AVD phase)."
+            fi
+          } > /tmp/c2.md
+          {
+            echo "### CI diagnostics: room proof manual boot probe"
+            echo ''
+            echo '```'
+            cat /tmp/manual-probe.log 2>/dev/null || echo "(probe did not run — action emulator step outcome was success)"
+            echo '```'
+          } > /tmp/c3.md
+          post /tmp/c1.md
+          post /tmp/c2.md
+          post /tmp/c3.md
