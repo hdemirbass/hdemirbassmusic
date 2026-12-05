@@ -41,4 +41,12 @@ class TimedLyricsParserTest {
         assertTrue(line.isBackground)
         assertEquals(" Hi \uD83C\uDFB5 & you", line.text)
     }
+    @Test
+    fun parsesLocalLrcTimestampVariantsAndSkipsMetadataTags() {
+        val lines = TimedLyricsParser.parse("[ar:Artist]\n[0:01]First\n[1:02.3]Second\n[01:03.45]Third\n[01:04.567]Fourth")
+        assertEquals(listOf(1_000L, 62_300L, 63_450L, 64_567L), lines.map { it.time })
+        assertEquals(listOf("First", "Second", "Third", "Fourth"), lines.map { it.text })
+        assertTrue(!TimedLyricsParser.TIME_REGEX.containsMatchIn("[Verse]\nPlain lyrics"))
+    }
+
 }

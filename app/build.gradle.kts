@@ -353,6 +353,10 @@ dependencies {
 
     implementation(libs.room.runtime)
     implementation(libs.kuromoji.ipadic)
+    // Embedded lyrics tag reader: FLAC/Ogg VorbisComment, MP3 ID3v2 USLT, M4A ©lyr —
+    // read directly from the file so lyrics do not depend on the Media3 extractor
+    // pipeline (its retriever times out silently on slow first prepares).
+    implementation(libs.jaudiotagger)
     // Vendored: JitPack serves an empty 295-byte jar for com.github.promeG:tinypinyin:2.0.3
     // (upstream build broke), so the real jar (compiled from v2.0.3 sources) + its
     // aho-corasick dep live in app/libs. Do not switch back to libs.tinypinyin.
@@ -389,6 +393,8 @@ dependencies {
     implementation(libs.ktor.client.content.negotiation)
     implementation(libs.ktor.serialization.json)
     implementation(libs.ktor.client.encoding)
+    // Direct (not only via ktor): the backup manifest is kotlinx-serialization JSON.
+    implementation(libs.kotlinx.serialization.json)
 
     // Protobuf for message serialization (lite version for Android)
     implementation(libs.protobuf.javalite)

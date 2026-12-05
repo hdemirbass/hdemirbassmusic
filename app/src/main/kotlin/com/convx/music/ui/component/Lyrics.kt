@@ -163,6 +163,7 @@ import com.hdemirbassmusic.music.db.entities.LyricsEntity.Companion.LYRICS_NOT_F
 import com.hdemirbassmusic.music.lyrics.LyricsEntry
 import com.hdemirbassmusic.music.lyrics.isSingerSectionStart
 import com.hdemirbassmusic.music.lyrics.primaryAgentId
+import com.hdemirbassmusic.music.lyrics.LyricsUtils
 import com.hdemirbassmusic.music.lyrics.LyricsUtils.findCurrentLineIndex
 import com.hdemirbassmusic.music.lyrics.LyricsUtils.isBelarusian
 import com.hdemirbassmusic.music.lyrics.LyricsUtils.isBulgarian
@@ -494,11 +495,13 @@ fun Lyrics(
         if (darkTheme == DarkMode.AUTO) isSystemInDarkTheme else darkTheme == DarkMode.ON
     }
 
+    val isSynced = remember(lyrics) { lyrics != null && LyricsUtils.TIME_REGEX.containsMatchIn(lyrics) }
+
     val lines = remember(lyrics, scope) {
         if (lyrics == null || lyrics == LYRICS_NOT_FOUND) {
             emptyList()
         } else {
-            val hasTimestamps = lyrics.startsWith("[")
+            val hasTimestamps = LyricsUtils.TIME_REGEX.containsMatchIn(lyrics)
             val isRussianLyrics = romanizeRussianLyrics && !romanizeCyrillicByLine && isRussian(lyrics)
             val isUkrainianLyrics = romanizeUkrainianLyrics && !romanizeCyrillicByLine && isUkrainian(lyrics)
             val isSerbianLyrics = romanizeSerbianLyrics && !romanizeCyrillicByLine && isSerbian(lyrics)
@@ -567,11 +570,6 @@ fun Lyrics(
             }
         }
     }
-    val isSynced =
-        remember(lyrics) {
-            !lyrics.isNullOrEmpty() && lyrics.startsWith("[")
-        }
-
     val translationStatus by LyricsTranslationHelper.status.collectAsStateWithLifecycle()
     val hasActiveTranslations by LyricsTranslationHelper.hasActiveTranslations.collectAsStateWithLifecycle()
     
@@ -757,7 +755,7 @@ fun Lyrics(
     }
 
     LaunchedEffect(lyrics) {
-        if (lyrics.isNullOrEmpty() || !lyrics.startsWith("[")) {
+        if (!isSynced) {
             currentLineIndex = -1
             return@LaunchedEffect
         }

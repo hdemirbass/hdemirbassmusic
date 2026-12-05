@@ -868,12 +868,12 @@ class MusicService :
             val (showLyrics, policy) = settings
             val changed = previousPolicy != null && previousPolicy != policy
             previousPolicy = policy
-            if (!showLyrics || metadata == null) return@collectLatest
+            if (metadata == null || (!showLyrics && !metadata.isLocalFile)) return@collectLatest
             val existing = database.lyrics(metadata.id).first()
             if (existing != null) {
                 val provider = LyricsProviderRegistry.getProviderForStoredName(existing.provider)
                 // Embedded or manually edited lyrics keep their own source.
-                if (provider == null && existing.provider != "Unknown") return@collectLatest
+                if (com.hdemirbassmusic.music.lyrics.SavedLyricsPolicy.keep(existing, provider != null)) return@collectLatest
                 if (!changed && provider != null && LyricsProviderSettings.isEnabled(this, provider) &&
                     LyricsSyncLevel.detect(existing.lyrics) == LyricsSyncLevel.WORD) return@collectLatest
             }
@@ -892,7 +892,8 @@ class MusicService :
                 }
             }
             val initial = existing?.let { LyricsWithProvider(it.lyrics, it.provider) }
-            val found = lyricsHelper.getLyrics(metadata, initial, ::persistUpgrade)
+            val found = lyricsHelper.getLyrics(metadata, initial, ::persistUpgrade, allowNetwork = showLyrics)
+            if (!showLyrics && found.lyrics == LyricsEntity.LYRICS_NOT_FOUND) return@collectLatest
             if (found.lyrics != LyricsEntity.LYRICS_NOT_FOUND || lastWritten == null || changed) persistUpgrade(found)
 
         }

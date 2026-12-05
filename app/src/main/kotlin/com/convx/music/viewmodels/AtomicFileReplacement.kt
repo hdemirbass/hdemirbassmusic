@@ -1,12 +1,15 @@
 package com.hdemirbassmusic.music.viewmodels
 
 import java.io.File
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 
 internal data class StagedFileReplacement(
     val stagedFile: File,
     val destinationFile: File,
+    /** Original zip entry name; null in direct unit tests that stage without an archive. */
+    val entryName: String? = null,
 )
 
 /** Replaces a set of files and restores every original if any replacement fails. */
@@ -16,7 +19,7 @@ internal object AtomicFileReplacement {
     ) {
         var backupFile: File? = null
         var originalBackedUp = false
-        var stagedFileInstalled = false
+        var installAttempted = false
     }
 
     fun commit(
@@ -53,15 +56,13 @@ internal object AtomicFileReplacement {
                     state.originalBackedUp = true
                 }
 
+                state.installAttempted = true
                 moveFile(replacement.stagedFile, destination)
-                state.stagedFileInstalled = true
             }
         } catch (failure: Throwable) {
             states.asReversed().forEach { state ->
                 try {
-                    if (state.stagedFileInstalled ||
-                        (!state.originalBackedUp && !state.replacement.stagedFile.exists())
-                    ) {
+                    if (state.installAttempted) {
                         Files.deleteIfExists(state.replacement.destinationFile.toPath())
                     }
                     if (state.originalBackedUp) {
@@ -81,11 +82,24 @@ internal object AtomicFileReplacement {
     }
 
     private fun moveAtomically(source: File, destination: File) {
-        Files.move(
-            source.toPath(),
-            destination.toPath(),
-            StandardCopyOption.ATOMIC_MOVE,
-            StandardCopyOption.REPLACE_EXISTING,
-        )
+        moveWithFallback(source, destination) { atomic ->
+            if (atomic) {
+                Files.move(source.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } else {
+                Files.move(source.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+        }
+    }
+
+    internal fun moveWithFallback(source: File, destination: File, move: (Boolean) -> Unit) {
+        try {
+            move(true)
+        } catch (unsupported: AtomicMoveNotSupportedException) {
+            // Both files must share a parent filesystem; rollback copies remain available on failure.
+            require(source.absoluteFile.parentFile.canonicalFile == destination.absoluteFile.parentFile.canonicalFile) {
+                "Non-atomic restore fallback requires files in the destination directory"
+            }
+            move(false)
+        }
     }
 }

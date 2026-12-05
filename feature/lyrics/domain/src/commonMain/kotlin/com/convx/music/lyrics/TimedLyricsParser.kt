@@ -2,8 +2,8 @@ package com.hdemirbassmusic.music.lyrics
 
 /** Parses hdemirbassmusic's standard and rich-sync lyric rows without Android APIs. */
 object TimedLyricsParser {
-    val LINE_REGEX = "((\\[\\d\\d:\\d\\d\\.\\d{2,3}\\] ?)+)(.+)".toRegex()
-    val TIME_REGEX = "\\[(\\d\\d):(\\d\\d)\\.(\\d{2,3})\\]".toRegex()
+    val LINE_REGEX = "((\\[\\d{1,3}:\\d{2}(?:\\.\\d{1,3})?\\] ?)+)(.+)".toRegex()
+    val TIME_REGEX = "\\[(\\d{1,3}):(\\d{2})(?:\\.(\\d{1,3}))?\\]".toRegex()
 
     private val richSyncLineRegex = "\\[(\\d{1,2}):(\\d{2})\\.(\\d{2,3})\\](.+)".toRegex()
     private val richSyncWordRegex =
@@ -195,7 +195,12 @@ object TimedLyricsParser {
             val minutes = timeMatch.groupValues[1].toLong()
             val seconds = timeMatch.groupValues[2].toLong()
             val fractionText = timeMatch.groupValues[3]
-            val fraction = fractionText.toLong() * if (fractionText.length == 2) 10 else 1
+            val fraction = when (fractionText.length) {
+                1 -> fractionText.toLong() * 100
+                2 -> fractionText.toLong() * 10
+                3 -> fractionText.toLong()
+                else -> 0L
+            }
             val time = minutes * 60_000L + seconds * 1_000L + fraction
             LyricsEntry(time, text, agent = agent, isBackground = isBackground)
         }.toList()
