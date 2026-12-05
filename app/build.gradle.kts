@@ -393,6 +393,8 @@ dependencies {
     implementation(libs.ktor.client.content.negotiation)
     implementation(libs.ktor.serialization.json)
     implementation(libs.ktor.client.encoding)
+    // Direct (not only via ktor): the backup manifest is kotlinx-serialization JSON.
+    implementation(libs.kotlinx.serialization.json)
 
     // Protobuf for message serialization (lite version for Android)
     implementation(libs.protobuf.javalite)

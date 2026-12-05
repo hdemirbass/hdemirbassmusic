@@ -27,8 +27,13 @@ import com.hdemirbassmusic.music.playback.MusicService.Companion.PERSISTENT_PLAY
 import com.hdemirbassmusic.music.playback.MusicService.Companion.PERSISTENT_QUEUE_FILE
 import com.hdemirbassmusic.music.playback.MusicService.Companion.PERSISTENT_PLAYER_STATE_FILE
 import com.hdemirbassmusic.music.utils.reportException
+import com.tencent.mmkv.MMKV
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import timber.log.Timber
 import java.io.File
 import java.io.InputStream
@@ -52,120 +57,250 @@ data class ConvertedSongLog(
 class BackupRestoreViewModel(
     val database: MusicDatabase,
 ) : ViewModel() {
+    /**
+     * Deliberately not [kotlinx.coroutines.viewModelScope]: a restore replaces the database
+     * and restarts the process, and backup must finish even if the settings screen (whose
+     * back stack entry would cancel viewModelScope) is left mid-run. Both operations are
+     * short user actions; the scope lives with the process.
+     */
+    private val workScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     fun backup(context: Context, uri: Uri) {
-        runCatching {
-            val destination = context.applicationContext.contentResolver.openOutputStream(uri)
-                ?: error("Could not open backup destination")
-            destination.use {
-                it.buffered().zipOutputStream().use { outputStream ->
-                    val settingsFile = context.filesDir / "datastore" / SETTINGS_FILENAME
-                    outputStream.putNextEntry(ZipEntry(SETTINGS_FILENAME))
-                    if (settingsFile.exists()) {
-                        settingsFile.inputStream().buffered().use { inputStream -> inputStream.copyTo(outputStream) }
-                    }
-                    // An absent DataStore file represents the valid empty preferences protobuf.
-                    val snapshot = File.createTempFile("backup-database-", ".db", context.cacheDir)
-                    try {
-                        runBlocking(Dispatchers.IO) {
-                            DatabaseBackup.snapshot(database.openHelper.writableDatabase, snapshot)
-                        }
-                        snapshot.inputStream().use { inputStream ->
-                            outputStream.putNextEntry(ZipEntry(InternalDatabase.DB_NAME))
-                            inputStream.copyTo(outputStream)
-                        }
-                    } finally {
-                        snapshot.delete()
-                    }
-                    // Background media is stored as files; DataStore saves only its path.
-                    context.filesDir.listFiles { file -> file.name.startsWith(HOME_BACKGROUND_FILE_PREFIX) }
-                        ?.forEach { bgFile ->
-                            bgFile.inputStream().use { inputStream ->
-                                outputStream.putNextEntry(ZipEntry("$HOME_BACKGROUND_ZIP_DIR/${bgFile.name}"))
-                                inputStream.copyTo(outputStream)
+        workScope.launch {
+            runCatching {
+                val appContext = context.applicationContext
+                Timber.tag(LOG_TAG).i("Backup started: %s", uri)
+
+                // apply() writes are asynchronous; force a synchronous write per known prefs
+                // file so the XML we zip reflects the values the user just saw.
+                flushSharedPreferences(appContext)
+
+                val destination = appContext.contentResolver.openOutputStream(uri)
+                    ?: error("Could not open backup destination")
+                destination.use {
+                    it.buffered().zipOutputStream().use { outputStream ->
+                        val entries = mutableListOf<BackupManifest.Entry>()
+
+                        fun writeEntry(entryName: String, source: File) {
+                            val digester = EntryDigester()
+                            outputStream.putNextEntry(ZipEntry(entryName))
+                            source.inputStream().buffered().use { inputStream ->
+                                copyWithDigest(inputStream, outputStream, digester)
                             }
+                            outputStream.closeEntry()
+                            entries += digester.entryFor(entryName)
+                            Timber.tag(LOG_TAG).d("Backed up %s (%d bytes)", entryName, source.length())
                         }
+
+                        // An absent DataStore file stays absent in the archive; writing an empty
+                        // entry would zero out a valid settings file on restore.
+                        val settingsFile = appContext.filesDir / "datastore" / SETTINGS_FILENAME
+                        if (settingsFile.isFile) writeEntry(SETTINGS_FILENAME, settingsFile)
+
+                        val snapshot = File.createTempFile("backup-database-", ".db", appContext.cacheDir)
+                        try {
+                            // Checkpoints the WAL and copies under a write transaction, so the
+                            // snapshot contains everything including this second's listens —
+                            // the Replay/Wrapped statistics live in the event table of this file.
+                            DatabaseBackup.snapshot(database.openHelper.writableDatabase, snapshot)
+                            writeEntry(InternalDatabase.DB_NAME, snapshot)
+                        } finally {
+                            snapshot.delete()
+                        }
+
+                        // Background media is stored as files; DataStore saves only its path.
+                        appContext.filesDir.listFiles { file -> file.name.startsWith(HOME_BACKGROUND_FILE_PREFIX) }
+                            ?.forEach { bgFile -> writeEntry("$HOME_BACKGROUND_ZIP_DIR/${bgFile.name}", bgFile) }
+
+                        // User-installed font files (app fonts and the lyrics font).
+                        listOf(CUSTOM_FONTS_DIR, LYRICS_FONTS_DIR).forEach { dirName ->
+                            appContext.filesDir.resolve(dirName)
+                                .takeIf { it.isDirectory }
+                                ?.listFiles { file -> file.isFile }
+                                ?.forEach { fontFile -> writeEntry("$dirName/${fontFile.name}", fontFile) }
+                        }
+
+                        // SharedPreferences (party server, lyrics credentials, local audio
+                        // access, appearance/density) — small XML files, all user data.
+                        sharedPrefsDir(appContext)
+                            .takeIf { it.isDirectory }
+                            ?.listFiles { file -> file.isFile && file.name.endsWith(".xml") }
+                            ?.forEach { prefsFile -> writeEntry("$SHARED_PREFS_ZIP_DIR/${prefsFile.name}", prefsFile) }
+
+                        // MMKV (EQ profiles, EQ preferences, widget config, auth cache). The
+                        // official backup API copies every instance with its CRC safely.
+                        val mmkvStaging = File.createTempFile("backup-mmkv-", "", appContext.cacheDir)
+                        try {
+                            mmkvStaging.delete()
+                            mmkvStaging.mkdirs()
+                            val backedUp = MMKV.backupAllToDirectory(mmkvStaging.absolutePath)
+                            Timber.tag(LOG_TAG).i("MMKV instances backed up: %d", backedUp)
+                            mmkvStaging.listFiles { file -> file.isFile }
+                                ?.forEach { mmkvFile -> writeEntry("$MMKV_ZIP_DIR/${mmkvFile.name}", mmkvFile) }
+                        } finally {
+                            mmkvStaging.deleteRecursively()
+                        }
+
+                        val manifest = BackupManifest(
+                            appVersionName = BuildConfigHolder.appVersionName,
+                            appVersionCode = BuildConfigHolder.appVersionCode,
+                            createdAtEpochMs = System.currentTimeMillis(),
+                            entries = entries,
+                        )
+                        outputStream.putNextEntry(ZipEntry(BackupManifest.FILE_NAME))
+                        outputStream.write(BackupManifest.encode(manifest).toByteArray(Charsets.UTF_8))
+                        outputStream.closeEntry()
+                        Timber.tag(LOG_TAG).i("Backup finished: %d entries", entries.size)
+                    }
                 }
+            }.onSuccess {
+                Timber.tag(LOG_TAG).i("Backup succeeded")
+                toast(context, R.string.backup_create_success)
+            }.onFailure { error ->
+                reportException(error)
+                Timber.tag(LOG_TAG).e(error, "Backup failed")
+                toast(context, R.string.backup_create_failed)
             }
-        }.onSuccess {
-            Toast.makeText(context, R.string.backup_create_success, Toast.LENGTH_SHORT).show()
-        }.onFailure {
-            reportException(it)
-            Toast.makeText(context, R.string.backup_create_failed, Toast.LENGTH_SHORT).show()
         }
     }
 
     fun restore(context: Context, uri: Uri) {
         var databaseClosed = false
         var restoreCommitted = false
-        runCatching {
-            Timber.tag("RESTORE").i("Starting restore from URI: $uri")
-            val appContext = context.applicationContext
-            val databaseFile = File(database.openHelper.writableDatabase.path)
+        workScope.launch {
             val stagedFiles = linkedMapOf<File, StagedFileReplacement>()
-            try {
-                val raw = appContext.contentResolver.openInputStream(uri)
-                    ?: error("Could not open backup archive")
-                raw.use { archive ->
-                    archive.zipInputStream().use { inputStream ->
-                        var entry = inputStream.nextEntry
-                        while (entry != null) {
-                            Timber.tag("RESTORE").i("Found zip entry: ${entry.name}")
-                            stageArchiveEntry(
-                                entryName = entry.name,
-                                inputStream = inputStream,
-                                context = appContext,
-                                databaseFile = databaseFile,
-                                stagedFiles = stagedFiles,
-                            )
-                            inputStream.closeEntry()
-                            entry = inputStream.nextEntry
+            runCatching {
+                Timber.tag(LOG_TAG).i("Starting restore from URI: %s", uri)
+                val appContext = context.applicationContext
+                val databaseFile = File(database.openHelper.writableDatabase.path)
+                var manifestContent: String? = null
+                val mmkvStaging = File.createTempFile("restore-mmkv-", "", appContext.cacheDir)
+                try {
+                    mmkvStaging.delete()
+                    check(mmkvStaging.mkdirs()) { "Could not create MMKV restore staging directory" }
+                    val raw = appContext.contentResolver.openInputStream(uri)
+                        ?: error("Could not open backup archive")
+                    raw.use { archive ->
+                        archive.zipInputStream().use { inputStream ->
+                            var entry = inputStream.nextEntry
+                            while (entry != null) {
+                                Timber.tag(LOG_TAG).d("Found zip entry: %s", entry.name)
+                                if (entry.name == BackupManifest.FILE_NAME) {
+                                    manifestContent = inputStream.readBytes().toString(Charsets.UTF_8)
+                                } else {
+                                    stageArchiveEntry(
+                                        entryName = entry.name,
+                                        inputStream = inputStream,
+                                        context = appContext,
+                                        databaseFile = databaseFile,
+                                        stagedFiles = stagedFiles,
+                                        mmkvStagingDir = mmkvStaging,
+                                    )
+                                }
+                                inputStream.closeEntry()
+                                entry = inputStream.nextEntry
+                            }
                         }
                     }
-                }
 
-                check(stagedFiles.isNotEmpty()) { "Backup archive contains no supported files" }
-                val settingsFile = appContext.filesDir.resolve("datastore").resolve(SETTINGS_FILENAME)
-                stagedFiles[settingsFile.canonicalFile]?.let {
-                    BackupArchiveStagedSettingsValidator.validate(it.stagedFile)
-                }
-                stagedFiles.values.firstOrNull { it.destinationFile.canonicalFile == databaseFile.canonicalFile }
-                    ?.let { runBlocking(Dispatchers.IO) { BackupDatabaseValidator.validate(appContext, it.stagedFile) } }
+                    check(stagedFiles.isNotEmpty()) { "Backup archive contains no supported files" }
 
-                if (stagedFiles.values.any { it.destinationFile.canonicalFile == databaseFile.canonicalFile }) {
-                    appContext.stopService(Intent(appContext, MusicService::class.java))
-                    com.hdemirbassmusic.music.utils.CrashHandler.databaseCloseExpected = true
-                    databaseClosed = true
-                    database.close()
-                    // stopService is asynchronous (and a bound service can remain alive). Closing Room
-                    // first prevents further Room writes; flush its last WAL before removing sidecars.
-                    runBlocking(Dispatchers.IO) { DatabaseBackup.checkpointClosedDatabase(databaseFile) }
-                    deleteDatabaseSidecars(databaseFile, required = true)
-                }
+                    // Manifest: fail fast on a newer format, and verify every staged entry
+                    // against the recorded size and SHA-256 before anything is replaced.
+                    // Archives without a manifest are legacy backups and skip this check.
+                    manifestContent?.let { content ->
+                        val manifest = BackupManifest.read(content)
+                            ?: error("Backup manifest is unreadable")
+                        Timber.tag(LOG_TAG).i(
+                            "Manifest: format=%d app=%s (%d) created=%d entries=%d",
+                            manifest.formatVersion, manifest.appVersionName, manifest.appVersionCode,
+                            manifest.createdAtEpochMs, manifest.entries.size,
+                        )
+                        if (manifest.formatVersion > BackupManifest.CURRENT_FORMAT_VERSION) {
+                            throw NewerBackupSchemaException(manifest.formatVersion)
+                        }
+                        verifyManifestEntries(manifest, stagedFiles.values)
+                    } ?: Timber.tag(LOG_TAG).i("Legacy backup without manifest; skipping integrity check")
 
-                AtomicFileReplacement.commit(stagedFiles.values.toList())
-                restoreCommitted = true
-            } finally {
-                stagedFiles.values.forEach { replacement ->
-                    replacement.stagedFile.delete()
-                    if (replacement.destinationFile.canonicalFile == databaseFile.canonicalFile) {
-                        deleteDatabaseSidecars(replacement.stagedFile)
+                    val settingsFile = appContext.filesDir.resolve("datastore").resolve(SETTINGS_FILENAME)
+                    stagedFiles[settingsFile.canonicalFile]?.let {
+                        BackupArchiveStagedSettingsValidator.validate(it.stagedFile)
                     }
+                    stagedFiles.values.firstOrNull { it.destinationFile.canonicalFile == databaseFile.canonicalFile }
+                        ?.let { BackupDatabaseValidator.validate(appContext, it.stagedFile) }
+
+                    if (stagedFiles.values.any { it.destinationFile.canonicalFile == databaseFile.canonicalFile }) {
+                        appContext.stopService(Intent(appContext, MusicService::class.java))
+                        com.hdemirbassmusic.music.utils.CrashHandler.databaseCloseExpected = true
+                        databaseClosed = true
+                        // stopService is asynchronous (and a bound service can remain alive);
+                        // give it a beat so live DB collectors finish before Room closes.
+                        delay(250)
+                        database.close()
+                        // Closing Room first prevents further Room writes; flush its last WAL
+                        // before removing sidecars.
+                        DatabaseBackup.checkpointClosedDatabase(databaseFile)
+                        deleteDatabaseSidecars(databaseFile, required = true)
+                    }
+
+                    AtomicFileReplacement.commit(stagedFiles.values.toList())
+                    restoreCommitted = true
+
+                    // MMKV data (EQ profiles, widget config, auth cache) goes back through the
+                    // official restore API after the file commits; the process restarts right
+                    // after, which makes the running instances pick the restored files up.
+                    val mmkvFiles = mmkvStaging.listFiles { file -> file.isFile }.orEmpty()
+                    if (mmkvFiles.isNotEmpty()) {
+                        val restored = MMKV.restoreAllFromDirectory(mmkvStaging.absolutePath)
+                        Timber.tag(LOG_TAG).i("MMKV instances restored: %d of %d files", restored, mmkvFiles.size)
+                    }
+                } finally {
+                    stagedFiles.values.forEach { replacement ->
+                        replacement.stagedFile.delete()
+                        if (replacement.destinationFile.canonicalFile == databaseFile.canonicalFile) {
+                            deleteDatabaseSidecars(replacement.stagedFile)
+                        }
+                    }
+                    mmkvStaging.deleteRecursively()
+                }
+
+                appContext.stopService(Intent(appContext, MusicService::class.java))
+                clearPersistedPlaybackState(appContext)
+                restartApplication(appContext)
+                exitProcess(0)
+            }.onFailure { error ->
+                reportException(error)
+                Timber.tag(LOG_TAG).e(error, "Restore failed at databaseClosed=%s committed=%s", databaseClosed, restoreCommitted)
+                val message = if (error is NewerBackupSchemaException) R.string.restore_newer_backup else R.string.restore_failed
+                toast(context, message, Toast.LENGTH_LONG)
+                if (databaseClosed || restoreCommitted) {
+                    restartApplication(context.applicationContext)
+                    exitProcess(0)
                 }
             }
+        }
+    }
 
-            appContext.stopService(Intent(appContext, MusicService::class.java))
-            clearPersistedPlaybackState(appContext)
-            restartApplication(appContext)
-            exitProcess(0)
-        }.onFailure {
-            reportException(it)
-            Timber.tag("RESTORE").e(it, "Restore failed")
-            val message = if (it is NewerBackupSchemaException) R.string.restore_newer_backup else R.string.restore_failed
-            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
-            if (databaseClosed || restoreCommitted) {
-                restartApplication(context.applicationContext)
-                exitProcess(0)
+    /** Verifies every manifest entry against the staged bytes before anything is replaced. */
+    private fun verifyManifestEntries(
+        manifest: BackupManifest,
+        stagedFiles: Collection<StagedFileReplacement>,
+    ) {
+        manifest.entries.forEach { expected ->
+            val staged = stagedFiles.firstOrNull { it.entryName == expected.name }
+            if (staged == null) {
+                // An entry this app version does not restore (e.g. written by a newer build
+                // with an extra data kind) is skipped; integrity applies to what is restored.
+                Timber.tag(LOG_TAG).w("Manifest entry %s is not restorable by this version; skipping", expected.name)
+                return@forEach
             }
+            val actual = staged.stagedFile.computeManifestEntry(expected.name)
+            check(actual.sizeBytes == expected.sizeBytes && actual.sha256 == expected.sha256) {
+                "Backup integrity check failed for ${expected.name}: " +
+                    "expected ${expected.sizeBytes} bytes / ${expected.sha256}, " +
+                    "found ${actual.sizeBytes} bytes / ${actual.sha256}"
+            }
+            Timber.tag(LOG_TAG).d("Integrity ok: %s (%d bytes)", expected.name, actual.sizeBytes)
         }
     }
 
@@ -175,18 +310,28 @@ class BackupRestoreViewModel(
         context: Context,
         databaseFile: File,
         stagedFiles: MutableMap<File, StagedFileReplacement>,
+        mmkvStagingDir: File,
     ) {
+        val appContext = context.applicationContext
         val destinationFile = when (entryName) {
-            SETTINGS_FILENAME -> context.filesDir.resolve("datastore").resolve(SETTINGS_FILENAME)
+            SETTINGS_FILENAME -> appContext.filesDir.resolve("datastore").resolve(SETTINGS_FILENAME)
             InternalDatabase.DB_NAME -> databaseFile
             else -> {
-                if (!entryName.startsWith("$HOME_BACKGROUND_ZIP_DIR/")) {
-                    Timber.tag("RESTORE").i("Skipping unexpected entry: $entryName")
-                    return
+                val destination = when {
+                    BackupArchiveEntryPolicy.backgroundFileName(entryName) != null ->
+                        BackupArchiveEntryPolicy.backgroundDestination(appContext.filesDir, entryName)
+                    entryName.startsWith("$MMKV_ZIP_DIR/") ->
+                        BackupArchiveEntryPolicy.safeFileUnder(mmkvStagingDir, entryName, "$MMKV_ZIP_DIR/")
+                    entryName.startsWith("$SHARED_PREFS_ZIP_DIR/") && entryName.endsWith(".xml") ->
+                        BackupArchiveEntryPolicy.safeFileUnder(sharedPrefsDir(appContext), entryName, "$SHARED_PREFS_ZIP_DIR/")
+                    entryName.startsWith("$CUSTOM_FONTS_ZIP_DIR/") ->
+                        BackupArchiveEntryPolicy.safeFileUnder(appContext.filesDir.resolve(CUSTOM_FONTS_DIR), entryName, "$CUSTOM_FONTS_ZIP_DIR/")
+                    entryName.startsWith("$LYRICS_FONTS_ZIP_DIR/") ->
+                        BackupArchiveEntryPolicy.safeFileUnder(appContext.filesDir.resolve(LYRICS_FONTS_DIR), entryName, "$LYRICS_FONTS_ZIP_DIR/")
+                    else -> null
                 }
-                val destination = BackupArchiveEntryPolicy.backgroundDestination(context.filesDir, entryName)
                 if (destination == null) {
-                    Timber.tag("RESTORE").w("Skipping invalid home background entry: $entryName")
+                    Timber.tag(LOG_TAG).i("Skipping unexpected entry: %s", entryName)
                     return
                 }
                 destination
@@ -203,12 +348,12 @@ class BackupRestoreViewModel(
                 "hdemirbassmusic-restore-${canonicalDestination.name}-",
                 if (entryName == SETTINGS_FILENAME) BackupArchiveStagedSettingsValidator.STAGED_SUFFIX else ".staged",
             ).toFile()
-            StagedFileReplacement(stagedFile, canonicalDestination).also {
+            StagedFileReplacement(stagedFile, canonicalDestination, entryName).also {
                 stagedFiles[canonicalDestination] = it
             }
         }
 
-        Timber.tag("RESTORE").i("Staging archive entry: $entryName")
+        Timber.tag(LOG_TAG).d("Staging archive entry: %s", entryName)
         replacement.stagedFile.outputStream().buffered().use { outputStream ->
             inputStream.copyTo(outputStream)
         }
@@ -226,11 +371,38 @@ class BackupRestoreViewModel(
         }
     }
 
+    /**
+     * Forces a synchronous disk write per known SharedPreferences file. apply() only queues
+     * the write, and a backup taken right after a settings change would otherwise zip the
+     * previous XML content. The sentinel boolean is internal bookkeeping; every reader of
+     * these files ignores unknown keys.
+     */
+    private fun flushSharedPreferences(context: Context) {
+        FLUSHED_PREFS_FILES.forEach { name ->
+            runCatching {
+                val prefs = context.getSharedPreferences(name, Context.MODE_PRIVATE)
+                prefs.edit()
+                    .putBoolean(BACKUP_FLUSH_SENTINEL_KEY, !prefs.getBoolean(BACKUP_FLUSH_SENTINEL_KEY, false))
+                    .commit()
+            }.onFailure { Timber.tag(LOG_TAG).w(it, "Could not flush SharedPreferences: %s", name) }
+        }
+    }
+
+    /** `SharedPreferences` files live at `<dataDir>/shared_prefs`, next to (not inside) filesDir. */
+    private fun sharedPrefsDir(context: Context): File =
+        File(context.dataDir ?: context.filesDir.parentFile, "shared_prefs")
+
     private fun clearPersistedPlaybackState(context: Context) {
         context.filesDir.resolve(PERSISTENT_QUEUE_FILE).delete()
         context.filesDir.resolve(PERSISTENT_AUTOMIX_FILE).delete()
         context.filesDir.resolve(PERSISTENT_PLAYER_STATE_FILE).delete()
         context.filesDir.resolve(PERSISTENT_PLAYBACK_SNAPSHOT_FILE).delete()
+    }
+
+    private suspend fun toast(context: Context, messageRes: Int, length: Int = Toast.LENGTH_SHORT) {
+        withContext(Dispatchers.Main) {
+            Toast.makeText(context, messageRes, length).show()
+        }
     }
 
     private fun restartApplication(context: Context) {
@@ -239,6 +411,16 @@ class BackupRestoreViewModel(
                 Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK,
             ),
         )
+    }
+
+    private fun copyWithDigest(inputStream: InputStream, outputStream: java.io.OutputStream, digester: EntryDigester) {
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+            val read = inputStream.read(buffer)
+            if (read < 0) break
+            digester.update(buffer, 0, read)
+            outputStream.write(buffer, 0, read)
+        }
     }
 
     fun previewCsvFile(context: Context, uri: Uri): CsvImportState {
@@ -392,10 +574,28 @@ class BackupRestoreViewModel(
     }
 
     companion object {
+        private const val LOG_TAG = "BackupRestore"
         const val SETTINGS_FILENAME = "settings.preferences_pb"
 
-        // Keep this prefix in sync with HomeBackgroundSettings.copyBackgroundMedia().
+        // Keep these names in sync with the writers above and with
+        // HomeBackgroundSettings.copyBackgroundMedia().
         private const val HOME_BACKGROUND_FILE_PREFIX = "home_background_"
         private const val HOME_BACKGROUND_ZIP_DIR = "home_background_files"
+        private const val CUSTOM_FONTS_DIR = "custom_fonts"
+        private const val LYRICS_FONTS_DIR = "lyrics-fonts"
+        private const val MMKV_ZIP_DIR = "mmkv"
+        private const val SHARED_PREFS_ZIP_DIR = "shared_prefs"
+        private const val CUSTOM_FONTS_ZIP_DIR = CUSTOM_FONTS_DIR
+        private const val LYRICS_FONTS_ZIP_DIR = LYRICS_FONTS_DIR
+
+        /** SharedPreferences files known to hold user data; flushed before a backup zips them. */
+        private val FLUSHED_PREFS_FILES = listOf("jam", "lyrics_credentials", "local_audio_access", "vivimusic_settings")
+        private const val BACKUP_FLUSH_SENTINEL_KEY = "hdemirbassmusic_backup_flush"
     }
+}
+
+/** App identity for the manifest; read once so the backup does not touch Android APIs mid-write. */
+private object BuildConfigHolder {
+    val appVersionName: String = com.hdemirbassmusic.music.BuildConfig.VERSION_NAME
+    val appVersionCode: Long = com.hdemirbassmusic.music.BuildConfig.LONG_VERSION_CODE
 }

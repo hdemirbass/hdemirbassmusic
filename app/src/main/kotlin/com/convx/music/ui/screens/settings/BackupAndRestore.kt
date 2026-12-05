@@ -146,7 +146,18 @@ fun BackupAndRestore(
                     title = { Text(stringResource(R.string.action_restore)) },
                     icon = painterResource(R.drawable.restore),
                     onClick = {
-                        restoreLauncher.launch(arrayOf("application/octet-stream", "application/zip", "application/x-zip-compressed"))
+                        // The archive is created as application/octet-stream and .backup has no
+                        // extension-mapped MIME, but transferred copies can arrive with any
+                        // (or no) MIME depending on the provider. */* keeps the file selectable
+                        // everywhere; restore validates the contents and reports garbage.
+                        restoreLauncher.launch(
+                            arrayOf(
+                                "application/octet-stream",
+                                "application/zip",
+                                "application/x-zip-compressed",
+                                "*/*",
+                            ),
+                        )
                     },
                 ),
                 IosSettingsItem(
