@@ -1,4 +1,11 @@
   <h1>hdemirbassmusic</h1>
+  ## Screenshots
+
+<p align="center">
+  <img src="Screenshot/hdemirbassmusic1.jpg" width="30%" />
+  <img src="Screenshot/hdemirbassmusic2.jpg" width="30%" />
+  <img src="Screenshot/hdemirbassmusic3.jpg" width="30%" />
+</p>
   <p><strong>An open-source Android music player with a calm, glass-inspired interface.</strong></p>
   <p>
     <a href="https://github.com/hdemirbass/hdemirbassmusic/releases">
