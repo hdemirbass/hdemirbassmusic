@@ -16,7 +16,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "tools" / "publish_updater_metadata.py"
 APP_GRADLE = ROOT / "app" / "build.gradle.kts"
-UPDATE_MODELS = ROOT / "app/src/main/kotlin/com/convx/music/core/updater/UpdateModels.kt"
+UPDATE_MODELS = ROOT / "app/src/main/kotlin/com/hdemirbass/music/core/updater/UpdateModels.kt"
 WORKFLOWS = ROOT / ".github" / "workflows"
 
 _spec = importlib.util.spec_from_file_location("publish_updater_metadata", SCRIPT)
