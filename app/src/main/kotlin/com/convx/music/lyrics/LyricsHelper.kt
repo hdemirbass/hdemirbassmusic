@@ -67,14 +67,19 @@ class LyricsHelper(
         mediaMetadata: MediaMetadata,
         initialLyrics: LyricsWithProvider? = null,
         onUpgrade: suspend (LyricsWithProvider) -> Unit = {},
+        allowNetwork: Boolean = true,
     ): LyricsWithProvider {
         currentLyricsJob?.cancel()
 
-        if (!hasNetworkConnection()) {
-            return LyricsWithProvider(LYRICS_NOT_FOUND, "Unknown")
+        if (mediaMetadata.isLocalFile) {
+            LocalLyricsReader.read(context, mediaMetadata.id)?.let { return it }
+        }
+        if (!allowNetwork || !hasNetworkConnection()) {
+            return initialLyrics?.takeIf { it.lyrics.isNotBlank() && it.lyrics != LYRICS_NOT_FOUND }
+                ?: LyricsWithProvider(LYRICS_NOT_FOUND, "Unknown")
         }
 
-        val providers = resolveLyricsProviders().usableFor(isLocalSong(mediaMetadata.id))
+        val providers = resolveLyricsProviders().usableFor(mediaMetadata.isLocalFile)
             .filter { LyricsProviderSettings.isEnabled(context, it) }
         return coroutineScope {
             val policy = LyricsUpgradePolicy()
@@ -185,7 +190,8 @@ class LyricsHelper(
     }
 
     /** MediaStore content IDs cannot be used by providers that require a YouTube video ID. */
-    private fun isLocalSong(id: String): Boolean = id.startsWith("content://")
+    private fun isLocalSong(id: String): Boolean =
+        id.startsWith("content://") || id.startsWith("file://") || id.startsWith("/storage/")
 
     private fun hasNetworkConnection(): Boolean = try {
         networkConnectivity.isCurrentlyConnected()

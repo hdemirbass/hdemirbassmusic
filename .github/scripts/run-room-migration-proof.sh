@@ -54,3 +54,4 @@ done
 
 run_instrumentation com.hdemirbassmusic.music.db.RoomSchemaMigrationTest
 run_instrumentation com.hdemirbassmusic.music.db.BackupArchiveStagedSettingsValidatorTest
+run_instrumentation com.hdemirbassmusic.music.db.BackupDatabaseTest

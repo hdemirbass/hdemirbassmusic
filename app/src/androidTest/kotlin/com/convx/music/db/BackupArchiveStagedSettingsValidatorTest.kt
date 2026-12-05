@@ -11,6 +11,17 @@ import java.io.File
 @RunWith(AndroidJUnit4::class)
 class BackupArchiveStagedSettingsValidatorTest {
     @Test
+    fun acceptsEmptyPreferencesFromAnUninitializedDataStore() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val stagedSettings = File.createTempFile("empty-preferences-", BackupArchiveStagedSettingsValidator.STAGED_SUFFIX, context.cacheDir)
+        try {
+            BackupArchiveStagedSettingsValidator.validate(stagedSettings)
+        } finally {
+            stagedSettings.delete()
+        }
+    }
+
+    @Test
     fun rejectsMalformedPreferencesBeforeRestore() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val directory = File(context.cacheDir, "restore-settings-validation").apply {
