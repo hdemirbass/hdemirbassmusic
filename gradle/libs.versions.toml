@@ -10,6 +10,9 @@ appcompat = "1.7.1"
 materialIconsExtended = "1.7.8"
 media3 = "1.7.1"
 mediarouter = "1.8.1"
+# Direct tag reader for embedded lyrics (FLAC VorbisComment, MP3 ID3v2 USLT, M4A ©lyr).
+# Pure Java, LGPL-2.1; reading only — no transitive dependencies.
+jaudiotagger = "3.0.1"
 castFramework = "22.2.0"
 room = "2.8.4"
 sqlite = "2.6.2"
@@ -167,6 +170,8 @@ newpipeextractor = { module = "com.github.TeamNewPipe:NewPipeExtractor", version
 
 kuromoji-ipadic = { module = "com.atilika.kuromoji:kuromoji-ipadic", version.ref = "kuromojiIpadic" }
 tinypinyin = { module = "com.github.promeG:tinypinyin", version.ref = "tinypinyin" }
+
+jaudiotagger = { module = "net.jthink:jaudiotagger", version.ref = "jaudiotagger" }
 
 protobuf-javalite = { module = "com.google.protobuf:protobuf-javalite", version.ref = "protobuf" }
 protobuf-kotlin-lite = { module = "com.google.protobuf:protobuf-kotlin-lite", version.ref = "protobuf" }

@@ -31,7 +31,6 @@ class RoomSchemaMigrationMatrixTest {
                 val migratedDatabase = InternalDatabase.newInstance(
                     context = context,
                     databaseName = databaseName,
-                    allowDestructiveMigrationOnDowngrade = false,
                 )
                 try {
                     assertEquals(

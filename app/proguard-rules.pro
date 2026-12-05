@@ -189,6 +189,13 @@
 # by name via JNI; renamed classes abort the process in OrtSession.createSession.
 -keep class ai.onnxruntime.** { *; }
 
+# jaudiotagger maps generic FieldKeys to format-specific frame/atom ids through static
+# enum tables (TagOptionSingleton / *Frames), and readers are resolved per extension.
+# Stripping the lookup tables or reader classes breaks embedded-lyrics detection in
+# release builds only, where it is hard to notice.
+-keep class org.jaudiotagger.** { *; }
+-dontwarn org.jaudiotagger.**
+
 # smbj / mbassador reference desktop-only javax.el and Kerberos (GSS) classes that Android does not ship.
 -dontwarn javax.el.**
 -dontwarn org.ietf.jgss.**
