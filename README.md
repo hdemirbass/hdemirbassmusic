@@ -1,5 +1,5 @@
   <h1>hdemirbassmusic</h1>
-  ## Screenshots
+  Screenshots from the app
 
 <p align="center">
   <img src="Screenshot/hdemirbassmusic1.jpg" width="30%" />
