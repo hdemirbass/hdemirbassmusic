@@ -33,8 +33,15 @@ class ApkVerifier(private val context: Context) {
         val matching = if (Build.VERSION.SDK_INT >= 28) {
             val old = installed.signingInfo ?: throw UpdateException(UpdateFailure.VERIFICATION)
             val next = candidate.signingInfo ?: throw UpdateException(UpdateFailure.VERIFICATION)
-            if (old.hasMultipleSigners() || next.hasMultipleSigners()) old.apkContentsSigners.toSet() == next.apkContentsSigners.toSet()
-            else next.signingCertificateHistory.any { it == old.apkContentsSigners.single() }
+            if (old.hasMultipleSigners() || next.hasMultipleSigners()) {
+                val oldSigners = old.apkContentsSigners?.toSet().orEmpty()
+                val nextSigners = next.apkContentsSigners?.toSet().orEmpty()
+                oldSigners.isNotEmpty() && oldSigners == nextSigners
+            } else {
+                val installedSigner = old.apkContentsSigners?.singleOrNull()
+                    ?: throw UpdateException(UpdateFailure.VERIFICATION)
+                next.signingCertificateHistory?.any { it == installedSigner } == true
+            }
         } else installed.signatures?.toSet() == candidate.signatures?.toSet() && !candidate.signatures.isNullOrEmpty()
         if (!matching) throw UpdateException(UpdateFailure.VERIFICATION)
         val compatible = ZipFile(file).use { zip ->

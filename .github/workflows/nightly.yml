@@ -42,7 +42,7 @@ jobs:
           # A failed publication can leave a tag without a complete release; allow a retry.
           COMPLETE=false
           if [ "$TAG_COMMIT" = "$GITHUB_SHA" ] && RELEASE=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets 2>/dev/null); then
-            if jq -e '[.assets[].name] as $names | ["hdemirbassmusic-universal-gms.apk", "hdemirbassmusic-arm32-gms.apk", "hdemirbassmusic-universal-foss.apk", "hdemirbassmusic-arm32-foss.apk", "updater.json"] | all(. as $name | $names | index($name) != null)' <<< "$RELEASE" >/dev/null; then
+            if jq -e '[.assets[].name] as $names | ["hdemirbassmusic-universal-gms.apk", "hdemirbassmusic-arm64-gms.apk", "hdemirbassmusic-arm32-gms.apk", "hdemirbassmusic-universal-foss.apk", "hdemirbassmusic-arm64-foss.apk", "hdemirbassmusic-arm32-foss.apk", "updater.json"] | all(. as $name | $names | index($name) != null)' <<< "$RELEASE" >/dev/null; then
               COMPLETE=true
             fi
           fi
@@ -95,16 +95,28 @@ jobs:
             -dname "CN=Android Debug,O=Android,C=US"
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        run: |
+          set -euo pipefail
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          test -d "$SDK_DIR" || { echo "::error::Preinstalled Android SDK not found at $SDK_DIR"; exit 1; }
+          CMDLINE_BIN="$(find "$SDK_DIR/cmdline-tools" -maxdepth 2 -type d -name bin 2>/dev/null | sort -V | tail -n 1 || true)"
+          test -n "$CMDLINE_BIN" || { echo "::error::Android cmdline-tools not found under $SDK_DIR"; exit 1; }
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "$CMDLINE_BIN" >> "$GITHUB_PATH"
+          echo "$SDK_DIR/platform-tools" >> "$GITHUB_PATH"
 
       - name: Install pinned Android NDK
-        run: sdkmanager "ndk;27.0.12077973"
+        run: |
+          set -o pipefail
+          (yes || true) | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager "ndk;27.0.12077973"
 
       - name: Set up Rust for the Spotify native engine
         run: |
           rustup toolchain install stable --profile minimal
           rustup default stable
-          rustup target add aarch64-linux-android
+          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 
       - name: Cache Spotify native build
         uses: Swatinem/rust-cache@v2
@@ -121,7 +133,7 @@ jobs:
           mkdir -p app/keystore
           echo "$KEYSTORE_BASE64" | base64 -d > app/keystore/release.keystore
 
-      - name: Build Universal GMS Release APK
+      - name: Build Nightly Release APKs
         env:
           LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
           LASTFM_SECRET: ${{ secrets.LASTFM_SECRET }}
@@ -129,7 +141,12 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          ./gradlew assembleUniversalGmsRelease assembleArm32GmsRelease assembleUniversalFossRelease assembleArm32FossRelease -Pnightly=true -PnightlyRun=${{ github.run_number }} -PgithubUpdater=true -PrequireSpotifyNative=true --no-configuration-cache --console=plain --warning-mode summary -x lint
+          ./gradlew \
+            assembleUniversalGmsRelease assembleArm64GmsRelease assembleArm32GmsRelease \
+            assembleUniversalFossRelease assembleArm64FossRelease assembleArm32FossRelease \
+            -Pnightly=true -PnightlyRun=${{ github.run_number }} -PgithubUpdater=true -PrequireSpotifyNative=true \
+            -PspotifyNativeAbis=arm64-v8a,armeabi-v7a,x86_64 \
+            --no-configuration-cache --console=plain --warning-mode summary -x lint
 
       - name: Upload Signed APK
         uses: actions/upload-artifact@v4
@@ -155,21 +172,33 @@ jobs:
           fi
           APK=$(find app/build/outputs/apk/universalGms/release -name '*.apk' | head -n 1)
           cp "$APK" hdemirbassmusic-universal-gms.apk
+          APK64=$(find app/build/outputs/apk/arm64Gms/release -name '*.apk' | head -n 1)
+          cp "$APK64" hdemirbassmusic-arm64-gms.apk
           APK32=$(find app/build/outputs/apk/arm32Gms/release -name '*.apk' | head -n 1)
           cp "$APK32" hdemirbassmusic-arm32-gms.apk
           APK_FOSS=$(find app/build/outputs/apk/universalFoss/release -name '*.apk' | head -n 1)
           cp "$APK_FOSS" hdemirbassmusic-universal-foss.apk
+          APK64_FOSS=$(find app/build/outputs/apk/arm64Foss/release -name '*.apk' | head -n 1)
+          cp "$APK64_FOSS" hdemirbassmusic-arm64-foss.apk
           APK32_FOSS=$(find app/build/outputs/apk/arm32Foss/release -name '*.apk' | head -n 1)
           cp "$APK32_FOSS" hdemirbassmusic-arm32-foss.apk
           VERSION_CODE=$(python3 -c 'import sys; a,b,c=(int(v) for v in sys.argv[1].split(".")); print((a*10000+b*100+c)*10000)' "$VERSION")
           IMAGE_ARGS=()
           if [ -n "${UPDATER_IMAGE_URL:-}" ]; then IMAGE_ARGS+=(--image "$UPDATER_IMAGE_URL"); fi
-          python3 tools/publish_updater_metadata.py --version "$VERSION" --display-version "nightly-r${{ github.run_number }}" --version-code "$VERSION_CODE" --nightly-run "${{ github.run_number }}" --release-notes "$NOTES" --output updater.json "${IMAGE_ARGS[@]}" hdemirbassmusic-universal-gms.apk hdemirbassmusic-arm32-gms.apk hdemirbassmusic-universal-foss.apk hdemirbassmusic-arm32-foss.apk
+          ASSETS=(
+            hdemirbassmusic-universal-gms.apk
+            hdemirbassmusic-arm64-gms.apk
+            hdemirbassmusic-arm32-gms.apk
+            hdemirbassmusic-universal-foss.apk
+            hdemirbassmusic-arm64-foss.apk
+            hdemirbassmusic-arm32-foss.apk
+          )
+          python3 tools/publish_updater_metadata.py --version "$VERSION" --display-version "nightly-r${{ github.run_number }}" --version-code "$VERSION_CODE" --nightly-run "${{ github.run_number }}" --release-notes "$NOTES" --output updater.json "${IMAGE_ARGS[@]}" "${ASSETS[@]}"
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TITLE" --notes-file "$NOTES" --prerelease
-            gh release upload "$TAG" hdemirbassmusic-universal-gms.apk hdemirbassmusic-arm32-gms.apk hdemirbassmusic-universal-foss.apk hdemirbassmusic-arm32-foss.apk updater.json --repo "$GITHUB_REPOSITORY" --clobber
+            gh release upload "$TAG" "${ASSETS[@]}" updater.json --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$TAG" hdemirbassmusic-universal-gms.apk hdemirbassmusic-arm32-gms.apk hdemirbassmusic-universal-foss.apk hdemirbassmusic-arm32-foss.apk updater.json --repo "$GITHUB_REPOSITORY" --title "$TITLE" --notes-file "$NOTES" --prerelease --latest=false --target "$GITHUB_SHA"
+            gh release create "$TAG" "${ASSETS[@]}" updater.json --repo "$GITHUB_REPOSITORY" --title "$TITLE" --notes-file "$NOTES" --prerelease --latest=false --target "$GITHUB_SHA"
           fi
           # Move the rolling tag only after publication succeeds so failures can be retried.
           git tag -f "$TAG" "$GITHUB_SHA"

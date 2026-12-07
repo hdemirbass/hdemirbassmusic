@@ -12,36 +12,44 @@ import java.net.URI
 import java.io.ByteArrayOutputStream
 
 class GitHubReleaseSource {
+    private val cacheLock = Any()
     private var cachedBody: String? = null
     private var etag: String? = null
     private var blockedUntil = 0L
 
     suspend fun latest(includePrerelease: Boolean): UpdateRelease? = withContext(Dispatchers.IO) {
-        if (System.currentTimeMillis() < blockedUntil) throw UpdateException(UpdateFailure.RATE_LIMIT)
+        val now = System.currentTimeMillis()
+        if (synchronized(cacheLock) { now < blockedUntil }) throw UpdateException(UpdateFailure.RATE_LIMIT)
         selectRelease(read(RELEASES_URL, conditional = true), includePrerelease, UpdateTarget.current()) { url -> read(url) }
     }
 
     private fun read(url: String, conditional: Boolean = false): String {
         require(isTrustedUrl(url))
         var current = url
+        val requestEtag = if (conditional) synchronized(cacheLock) { etag } else null
         repeat(6) {
             val connection = URI(current).toURL().openConnection() as HttpURLConnection
             connection.instanceFollowRedirects = false
             connection.connectTimeout = 15_000
             connection.readTimeout = 15_000
             connection.setRequestProperty("Accept", "application/vnd.github+json")
-            if (conditional) etag?.let { connection.setRequestProperty("If-None-Match", it) }
+            requestEtag?.let { connection.setRequestProperty("If-None-Match", it) }
             try {
                 when (connection.responseCode) {
                     301, 302, 303, 307, 308 -> {
-                        current = URI(current).resolve(connection.getHeaderField("Location")).toString()
+                        val location = connection.getHeaderField("Location")
+                            ?: throw UpdateException(UpdateFailure.NETWORK)
+                        current = URI(current).resolve(location).toString()
                         require(isTrustedUrl(current))
                     }
-                    304 -> return cachedBody ?: throw UpdateException(UpdateFailure.METADATA)
+                    304 -> return synchronized(cacheLock) { cachedBody }
+                        ?: throw UpdateException(UpdateFailure.METADATA)
                     403, 429 -> {
-                        val retry = connection.getHeaderField("Retry-After")?.toLongOrNull()?.times(1000)?.plus(System.currentTimeMillis())
+                        val now = System.currentTimeMillis()
+                        val retry = connection.getHeaderField("Retry-After")?.toLongOrNull()?.times(1000)?.plus(now)
                         val reset = connection.getHeaderField("X-RateLimit-Reset")?.toLongOrNull()?.times(1000)
-                        blockedUntil = maxOf(retry ?: 0L, reset ?: 0L, System.currentTimeMillis() + 60_000)
+                        val nextBlockedUntil = maxOf(retry ?: 0L, reset ?: 0L, now + 60_000)
+                        synchronized(cacheLock) { blockedUntil = maxOf(blockedUntil, nextBlockedUntil) }
                         throw UpdateException(UpdateFailure.RATE_LIMIT)
                     }
                     200 -> {
@@ -58,7 +66,13 @@ class GitHubReleaseSource {
                             }
                             String(output.toByteArray(), Charsets.UTF_8)
                         }
-                        if (conditional) { cachedBody = body; etag = connection.getHeaderField("ETag") }
+                        if (conditional) {
+                            val responseEtag = connection.getHeaderField("ETag")
+                            synchronized(cacheLock) {
+                                cachedBody = body
+                                etag = responseEtag
+                            }
+                        }
                         return body
                     }
                     else -> throw UpdateException(UpdateFailure.NETWORK)
@@ -84,6 +98,8 @@ class GitHubReleaseSource {
             val releases = JSONArray(releasesJson)
             val eligible = mutableListOf<UpdateRelease>()
             var examined = 0
+            var validManifests = 0
+            var sawMetadataFailure = false
             for (index in 0 until releases.length()) {
                 val release = releases.getJSONObject(index)
                 if (release.optBoolean("draft") || (!includePrerelease && release.optBoolean("prerelease"))) continue
@@ -115,7 +131,11 @@ class GitHubReleaseSource {
                             item.getLong("versionCode"), item.getString("variant"),
                             item.getJSONArray("abis").let { a -> (0 until a.length()).map(a::getString) }, item.getInt("minSdk"))
                     }
-                    val selected = UpdatePolicy.selectAsset(candidates, target.variant, target.abis, target.sdk, target.installedVersionCode) ?: continue
+                    val selected = UpdatePolicy.selectAsset(candidates, target.variant, target.abis, target.sdk, target.installedVersionCode)
+                    if (selected == null) {
+                        validManifests++
+                        continue
+                    }
                     val changes = metadata.optJSONArray("changelog")
                     val sections = if (changes == null) emptyList() else (0 until minOf(changes.length(), 8)).map { i ->
                         val section = changes.getJSONObject(i)
@@ -129,17 +149,25 @@ class GitHubReleaseSource {
                         release.optString("published_at"), metadata.optString("description").ifBlank { release.optString("body") }.take(4_000),
                         image, sections, selected, release.optString("html_url").takeIf { isTrustedUrl(it) }.orEmpty(),
                     )
+                    validManifests++
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (failure: UpdateException) {
-                    throw failure
+                    if (failure.failure == UpdateFailure.METADATA) {
+                        // One malformed release manifest must not block falling back to an earlier valid release.
+                        sawMetadataFailure = true
+                    } else {
+                        throw failure
+                    }
                 } catch (_: IllegalArgumentException) {
-                    throw UpdateException(UpdateFailure.METADATA)
+                    sawMetadataFailure = true
                 } catch (_: org.json.JSONException) {
-                    throw UpdateException(UpdateFailure.METADATA)
+                    sawMetadataFailure = true
                 }
             }
-            return eligible.maxByOrNull { it.asset.versionCode }
+            if (eligible.isNotEmpty()) return eligible.maxByOrNull { it.asset.versionCode }
+            if (validManifests == 0 && sawMetadataFailure) throw UpdateException(UpdateFailure.METADATA)
+            return null
         }
 
         fun isTrustedUrl(value: String): Boolean = runCatching {

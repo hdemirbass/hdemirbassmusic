@@ -55,16 +55,28 @@ jobs:
             -dname "CN=Android Debug,O=Android,C=US"
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        run: |
+          set -euo pipefail
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          test -d "$SDK_DIR" || { echo "::error::Preinstalled Android SDK not found at $SDK_DIR"; exit 1; }
+          CMDLINE_BIN="$(find "$SDK_DIR/cmdline-tools" -maxdepth 2 -type d -name bin 2>/dev/null | sort -V | tail -n 1 || true)"
+          test -n "$CMDLINE_BIN" || { echo "::error::Android cmdline-tools not found under $SDK_DIR"; exit 1; }
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "$CMDLINE_BIN" >> "$GITHUB_PATH"
+          echo "$SDK_DIR/platform-tools" >> "$GITHUB_PATH"
 
       - name: Install pinned Android NDK
-        run: sdkmanager "ndk;27.0.12077973"
+        run: |
+          set -o pipefail
+          (yes || true) | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager "ndk;27.0.12077973"
 
       - name: Set up Rust for the Spotify native engine
         run: |
           rustup toolchain install stable --profile minimal
           rustup default stable
-          rustup target add aarch64-linux-android
+          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 
       - name: Cache Spotify native build
         uses: Swatinem/rust-cache@v2
@@ -81,7 +93,7 @@ jobs:
           mkdir -p app/keystore
           echo "$KEYSTORE_BASE64" | base64 -d > app/keystore/release.keystore
 
-      - name: Build Universal GMS Release APK
+      - name: Build Release APKs
         env:
           LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
           LASTFM_SECRET: ${{ secrets.LASTFM_SECRET }}
@@ -89,12 +101,18 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          ./gradlew assembleUniversalGmsRelease assembleArm32GmsRelease assembleUniversalFossRelease assembleArm32FossRelease -PgithubUpdater=true -PrequireSpotifyNative=true --no-configuration-cache --console=plain --warning-mode summary -x lint
+          ./gradlew \
+            assembleUniversalGmsRelease assembleArm64GmsRelease assembleArm32GmsRelease \
+            assembleUniversalFossRelease assembleArm64FossRelease assembleArm32FossRelease \
+            -PgithubUpdater=true -PrequireSpotifyNative=true \
+            -PspotifyNativeAbis=arm64-v8a,armeabi-v7a,x86_64 \
+            --no-configuration-cache --console=plain --warning-mode summary -x lint
 
       - name: Prepare APKs and updater metadata
         env:
           UPDATER_IMAGE_URL: ${{ vars.UPDATER_IMAGE_URL }}
         run: |
+          set -euo pipefail
           VERSION=$(sed -n 's/^VERSION_MAJOR=//p' version.properties).$(sed -n 's/^VERSION_MINOR=//p' version.properties).$(sed -n 's/^VERSION_PATCH=//p' version.properties)
           TAG="${{ github.event.inputs.tag || github.ref_name }}"
           # Shaly releases are tagged v<version>-shaly (any letter case); the suffix only names the channel.
@@ -109,16 +127,42 @@ jobs:
           test "$TAG_VERSION" = "$VERSION"
           VERSION_CODE=$(python3 -c 'import sys; a,b,c=(int(v) for v in sys.argv[1].split(".")); print((a*10000+b*100+c)*10000+9999)' "$VERSION")
           cp app/build/outputs/apk/universalGms/release/*.apk hdemirbassmusic-universal-gms.apk
+          cp app/build/outputs/apk/arm64Gms/release/*.apk hdemirbassmusic-arm64-gms.apk
           cp app/build/outputs/apk/arm32Gms/release/*.apk hdemirbassmusic-arm32-gms.apk
           cp app/build/outputs/apk/universalFoss/release/*.apk hdemirbassmusic-universal-foss.apk
+          cp app/build/outputs/apk/arm64Foss/release/*.apk hdemirbassmusic-arm64-foss.apk
           cp app/build/outputs/apk/arm32Foss/release/*.apk hdemirbassmusic-arm32-foss.apk
           IMAGE_ARGS=()
           if [ -n "${UPDATER_IMAGE_URL:-}" ]; then IMAGE_ARGS+=(--image "$UPDATER_IMAGE_URL"); fi
-          python3 tools/publish_updater_metadata.py --version "$VERSION" --display-version "$DISPLAY_VERSION" --channel "$CHANNEL" --version-code "$VERSION_CODE" --release-notes ".github/release-notes/$TAG.md" --output updater.json "${IMAGE_ARGS[@]}" hdemirbassmusic-universal-gms.apk hdemirbassmusic-arm32-gms.apk hdemirbassmusic-universal-foss.apk hdemirbassmusic-arm32-foss.apk
+          python3 tools/publish_updater_metadata.py \
+            --version "$VERSION" --display-version "$DISPLAY_VERSION" --channel "$CHANNEL" \
+            --version-code "$VERSION_CODE" --release-notes ".github/release-notes/$TAG.md" \
+            --output updater.json "${IMAGE_ARGS[@]}" \
+            hdemirbassmusic-universal-gms.apk hdemirbassmusic-arm64-gms.apk hdemirbassmusic-arm32-gms.apk \
+            hdemirbassmusic-universal-foss.apk hdemirbassmusic-arm64-foss.apk hdemirbassmusic-arm32-foss.apk
 
       - name: Upload APKs and updater metadata to Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           TAG="${{ github.event.inputs.tag || github.ref_name }}"
-          gh release upload "$TAG" hdemirbassmusic-universal-gms.apk hdemirbassmusic-arm32-gms.apk hdemirbassmusic-universal-foss.apk hdemirbassmusic-arm32-foss.apk updater.json --repo "${{ github.repository }}" --clobber
+          ASSETS=(
+            hdemirbassmusic-universal-gms.apk
+            hdemirbassmusic-arm64-gms.apk
+            hdemirbassmusic-arm32-gms.apk
+            hdemirbassmusic-universal-foss.apk
+            hdemirbassmusic-arm64-foss.apk
+            hdemirbassmusic-arm32-foss.apk
+            updater.json
+          )
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${ASSETS[@]}" --repo "${{ github.repository }}" --clobber
+          else
+            NOTES=".github/release-notes/$TAG.md"
+            NOTE_ARGS=(--generate-notes)
+            if [ -f "$NOTES" ]; then
+              NOTE_ARGS=(--notes-file "$NOTES")
+            fi
+            gh release create "$TAG" "${ASSETS[@]}" --repo "${{ github.repository }}" --title "$TAG" "${NOTE_ARGS[@]}"
+          fi

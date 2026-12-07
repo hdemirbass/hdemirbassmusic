@@ -129,19 +129,31 @@ jobs:
         with:
           java-version: '21'
           distribution: temurin
-      - uses: android-actions/setup-android@v3
+      - name: Set up Android SDK
+        run: |
+          set -euo pipefail
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          test -d "$SDK_DIR" || { echo "::error::Preinstalled Android SDK not found at $SDK_DIR"; exit 1; }
+          CMDLINE_BIN="$(find "$SDK_DIR/cmdline-tools" -maxdepth 2 -type d -name bin 2>/dev/null | sort -V | tail -n 1 || true)"
+          test -n "$CMDLINE_BIN" || { echo "::error::Android cmdline-tools not found under $SDK_DIR"; exit 1; }
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "$CMDLINE_BIN" >> "$GITHUB_PATH"
+          echo "$SDK_DIR/platform-tools" >> "$GITHUB_PATH"
       - uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: true
       - name: Prepare Android SDK
         run: |
+          set -o pipefail
           chmod +x gradlew
+          (yes || true) | sdkmanager --licenses >/dev/null 2>&1 || true
           sdkmanager "platforms;android-37" "build-tools;36.0.0" "ndk;27.0.12077973"
       - name: Set up Rust for the Spotify native engine
         run: |
           rustup toolchain install stable --profile minimal
           rustup default stable
-          rustup target add aarch64-linux-android
+          rustup target add aarch64-linux-android x86_64-linux-android
 
       - name: Cache Spotify native build
         uses: Swatinem/rust-cache@v2
@@ -181,7 +193,7 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
           LASTFM_SECRET: ${{ secrets.LASTFM_SECRET }}
-        run: ./gradlew :app:assembleUniversalGmsRelease -PrequireSpotifyNative=true --no-configuration-cache --console=plain --warning-mode summary
+        run: ./gradlew :app:assembleUniversalGmsRelease -PrequireSpotifyNative=true -PspotifyNativeAbis=arm64-v8a,x86_64 --no-configuration-cache --console=plain --warning-mode summary
       - name: Verify APK and record build
         env:
           BUILD_COMMIT: ${{ github.sha }}

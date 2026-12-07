@@ -9,8 +9,9 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / '.github/workflows/nightly.yml'
 ASSETS = [
-    'hdemirbassmusic-universal-gms.apk', 'hdemirbassmusic-arm32-gms.apk',
-    'hdemirbassmusic-universal-foss.apk', 'hdemirbassmusic-arm32-foss.apk', 'updater.json',
+    'hdemirbassmusic-universal-gms.apk', 'hdemirbassmusic-arm64-gms.apk', 'hdemirbassmusic-arm32-gms.apk',
+    'hdemirbassmusic-universal-foss.apk', 'hdemirbassmusic-arm64-foss.apk', 'hdemirbassmusic-arm32-foss.apk',
+    'updater.json',
 ]
 
 
