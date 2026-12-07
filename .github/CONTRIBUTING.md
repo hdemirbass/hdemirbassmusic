@@ -83,13 +83,13 @@ Please test against the latest [Shaly build](https://github.com/hdemirbass/hdemi
 
 ## Branches and commits
 
-- Branch from `main`: `feature/short-description` or `fix/short-description`.
+- Branch from `master`: `feature/short-description` or `fix/short-description`.
 - Commit messages start with a type and a short imperative summary: `feat:`, `fix:`, `perf:`, `refactor:`, `docs:`, `chore:`, `build:`. Add a scope when it helps, for example `fix(player): stop the cover glitching on collapse`. Explain why in the body when it isn't obvious from the diff.
 - Keep commits focused. Don't mix formatting changes with behaviour changes.
 
 ## Pull requests
 
-1. Open the PR against `main`.
+1. Open the PR against `master`.
 2. Keep the diff to one purpose. Avoid drive-by reformatting and unrelated refactors.
 3. Run the change on a device or emulator before opening the PR. This is a UI-heavy app and most regressions are visual.
 4. Run the unit tests (`./gradlew :app:testUniversalFossDebugUnitTest`) and add a test when you change logic.
@@ -107,7 +107,7 @@ CI builds every pull request. A PR needs a green build before it is merged.
 
 ## Releases
 
-- **Nightly:** every push to `main` builds a signed universal GMS APK and updates the single rolling pre-release `2.0.0-nightly`. The release notes come from `.github/release-notes/`.
+- **Nightly:** every push to `master` builds a signed universal GMS APK and updates the single rolling pre-release `2.0.0-nightly`. The release notes come from `.github/release-notes/`.
 - **Stable:** a tag named `v*` runs the stable release workflow.
 
 Contributors don't need to do anything for releases. If your change should appear in the notes, mention it in the PR.
