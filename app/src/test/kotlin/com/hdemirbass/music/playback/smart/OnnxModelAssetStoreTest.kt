@@ -155,4 +155,29 @@ class OnnxModelAssetStoreTest {
             assertFalse("Expected rejection for $url", DemucsModel.isValidDownloadUrl(url))
         }
     }
+
+    @Test
+    fun openConfiguredRemoteModelRejectsBlankInsecureAndPrivateUrls() {
+        listOf(
+            "",
+            "   ",
+            "http://example.org/beat.onnx",
+            "https://127.0.0.1/beat.onnx",
+            "https://10.0.0.1/beat.onnx",
+            "https://user:pw@example.org/beat.onnx",
+        ).forEach { url ->
+            assertThrows(IllegalStateException::class.java) {
+                OnnxModelAssetStore.openConfiguredRemoteModel(url, "beat_this_u8.onnx")
+            }
+        }
+    }
+
+    @Test
+    fun idleReleaserInvokesRegisteredHolder() {
+        var observedMaxIdle: Long? = null
+        val hook = OnnxSessionIdleReleaser.Releasable { maxIdle -> observedMaxIdle = maxIdle }
+        OnnxSessionIdleReleaser.register(hook)
+        OnnxSessionIdleReleaser.releaseIdle(maxIdleMs = 0L)
+        assertEquals(0L, observedMaxIdle)
+    }
 }

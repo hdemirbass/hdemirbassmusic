@@ -126,10 +126,14 @@ class App : Application(), SingletonImageLoader.Factory {
         com.hdemirbassmusic.music.ui.theme.colorengine.ColorEngine.init(this)
         // Avoid per-artwork diagnostic work in release builds.
         com.hdemirbassmusic.music.ui.theme.colorengine.ColorEngine.setDebugEnabled(BuildConfig.DEBUG)
-        migrateSharedPreferencesToMMKV(this, "widget_config")
-        migrateSharedPreferencesToMMKV(this, "nanosonic_eq_profiles")
-        migrateSharedPreferencesToMMKV(this, "vivi_eq_prefs")
-        migrateSharedPreferencesToMMKV(this, "settings")
+        // Run one-time legacy SharedPreferences -> MMKV migrations off the main thread so cold
+        // starts never stall on synchronous XML reads.
+        applicationScope.launch(Dispatchers.IO) {
+            migrateSharedPreferencesToMMKV(this@App, "widget_config")
+            migrateSharedPreferencesToMMKV(this@App, "nanosonic_eq_profiles")
+            migrateSharedPreferencesToMMKV(this@App, "vivi_eq_prefs")
+            migrateSharedPreferencesToMMKV(this@App, "settings")
+        }
 
         // Seed auth before DataStore emits. MusicService can start playback first; a null
         // cookie would trigger guest fallback and overwrite the saved visitorData.
@@ -445,12 +449,16 @@ class App : Application(), SingletonImageLoader.Factory {
         }.build()
     }
 
-    // Best-effort memory relief. Coil re-fetches from disk cache — no state lost.
+    // Best-effort memory relief. Coil, Kuromoji, and ONNX sessions reload transparently on next use.
     @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
             runCatching { coil3.SingletonImageLoader.get(this).memoryCache?.clear() }
+            runCatching { com.hdemirbassmusic.music.lyrics.LyricsUtils.releaseKuromoji() }
+            runCatching { com.hdemirbassmusic.music.playback.smart.OnnxSessionIdleReleaser.releaseIdle(maxIdleMs = 0L) }
+        } else if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            runCatching { com.hdemirbassmusic.music.playback.smart.OnnxSessionIdleReleaser.releaseIdle() }
         }
     }
 

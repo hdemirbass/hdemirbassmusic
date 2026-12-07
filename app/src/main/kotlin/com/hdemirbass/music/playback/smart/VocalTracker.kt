@@ -85,19 +85,32 @@ class VocalTracker(private val context: Context) {
 
     @Volatile private var session: OrtSession? = null
     private var sessionOptions: OrtSession.SessionOptions? = null
+    private var inFlight = 0
+    private var pendingRelease = false
+    private var lastUsedMs = 0L
     private val lock = Any()
+    // Retained strongly on this instance so the WeakReference in OnnxSessionIdleReleaser lives as long as VocalTracker.
+    private val idleHook = OnnxSessionIdleReleaser.Releasable { releaseIfIdle(it) }
 
-    private fun session(): OrtSession? {
-        session?.let { return it }
+    init {
+        OnnxSessionIdleReleaser.register(idleHook)
+    }
+
+    private fun acquireSession(): OrtSession? {
         synchronized(lock) {
-            session?.let { return it }
-            return runCatching {
+            session?.let {
+                inFlight++
+                pendingRelease = false
+                return it
+            }
+            val created = runCatching {
                 val file = OnnxModelAssetStore.ensureBundledAsset(
                     context = context,
                     assetName = MODEL_ASSET,
                     expectedSizeBytes = MODEL_SIZE_BYTES,
                     expectedSha256 = MODEL_SHA256,
                     staleAssetNames = listOf(STALE_MODEL_ASSET),
+                    remoteUrl = com.hdemirbassmusic.music.BuildConfig.VOCAL_MODEL_URL,
                 )
                 val options = OrtSession.SessionOptions().apply {
                     setIntraOpNumThreads(INFERENCE_THREADS)
@@ -120,8 +133,35 @@ class VocalTracker(private val context: Context) {
                     throw error
                 }
             }.onFailure { Log.w(TAG, "Vocal model unavailable; no mask will be produced", it) }
-                .getOrNull()
+                .getOrNull() ?: return null
+            inFlight++
+            pendingRelease = false
+            return created
         }
+    }
+
+    private fun releaseSessionUse() {
+        var shouldSchedule = false
+        synchronized(lock) {
+            if (inFlight > 0) inFlight--
+            lastUsedMs = System.currentTimeMillis()
+            if (inFlight == 0 && pendingRelease) {
+                closeSessionLocked()
+            } else if (inFlight == 0 && session != null) {
+                shouldSchedule = true
+            }
+        }
+        if (shouldSchedule) {
+            OnnxSessionIdleReleaser.scheduleSweep()
+        }
+    }
+
+    private fun closeSessionLocked() {
+        pendingRelease = false
+        runCatching { session?.close() }
+        session = null
+        runCatching { sessionOptions?.close() }
+        sessionOptions = null
     }
 
     /**
@@ -133,7 +173,6 @@ class VocalTracker(private val context: Context) {
      */
     fun track(left: FloatArray, right: FloatArray, rate: Double): FloatArray? {
         if (!VocalSpectrogram.available) return null
-        val active = session() ?: return null
         val resampledLeft = MelSpectrogram.resample(left, rate, VocalSpectrogram.sampleRate) ?: return null
         val resampledRight = MelSpectrogram.resample(right, rate, VocalSpectrogram.sampleRate) ?: return null
 
@@ -144,7 +183,12 @@ class VocalTracker(private val context: Context) {
             return null
         }
 
-        val ratios = MdxFront.ratios(resampledLeft, resampledRight, frames, active)
+        val active = acquireSession() ?: return null
+        val ratios = try {
+            MdxFront.ratios(resampledLeft, resampledRight, frames, active)
+        } finally {
+            releaseSessionUse()
+        }
         if (ratios == null) {
             Log.w(TAG, "Vocal inference failed")
             return null
@@ -514,16 +558,34 @@ class VocalTracker(private val context: Context) {
         isCurrent: () -> Boolean,
         sink: (FloatArray, FloatArray, Int, Int) -> Unit,
     ): Boolean {
-        val active = session() ?: return false
-        return MdxFront.vocals(left, right, active, isCurrent, sink)
+        val active = acquireSession() ?: return false
+        return try {
+            MdxFront.vocals(left, right, active, isCurrent, sink)
+        } finally {
+            releaseSessionUse()
+        }
+    }
+
+    internal fun releaseIfIdle(maxIdleMs: Long) {
+        synchronized(lock) {
+            if (session == null) return
+            if (inFlight > 0) {
+                if (maxIdleMs == 0L) pendingRelease = true
+                return
+            }
+            if (maxIdleMs == 0L || System.currentTimeMillis() - lastUsedMs >= maxIdleMs) {
+                closeSessionLocked()
+            }
+        }
     }
 
     fun release() {
         synchronized(lock) {
-            runCatching { session?.close() }
-            session = null
-            runCatching { sessionOptions?.close() }
-            sessionOptions = null
+            if (inFlight > 0) {
+                pendingRelease = true
+            } else {
+                closeSessionLocked()
+            }
         }
     }
 

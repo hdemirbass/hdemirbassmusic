@@ -22,7 +22,7 @@ import java.util.concurrent.TimeUnit
 object ArtistWordmarkAssets {
     data class Bundle(val appleLogo: File?, val signature: File?, val signatureUrl: String? = null)
 
-    private val client = OkHttpClient.Builder()
+    private val client = com.hdemirbassmusic.music.utils.AppHttpClient.newBuilder()
         .connectTimeout(7, TimeUnit.SECONDS)
         .readTimeout(12, TimeUnit.SECONDS)
         .callTimeout(20, TimeUnit.SECONDS)

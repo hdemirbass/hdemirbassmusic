@@ -15,7 +15,7 @@ object AppleMusicScraper {
     private const val TAG = "AppleMusicScraper"
 
     private val client by lazy {
-        OkHttpClient.Builder()
+        com.hdemirbassmusic.music.utils.AppHttpClient.newBuilder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .build()

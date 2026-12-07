@@ -32,7 +32,7 @@ import kotlin.coroutines.resumeWithException
 class JamException(val code: String, message: String) : IOException(message)
 
 class JamClient(
-    private val http: OkHttpClient = OkHttpClient.Builder()
+    private val http: OkHttpClient = com.hdemirbassmusic.music.utils.AppHttpClient.newBuilder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .callTimeout(30, TimeUnit.SECONDS)

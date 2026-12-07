@@ -85,7 +85,8 @@ class ArtistVideoPlayer internal constructor(context: Context, videoUrl: String)
     internal fun release() = exoPlayer.release()
 
     private companion object {
-        val sharedClient: OkHttpClient by lazy { OkHttpClient.Builder().build() }
+        val sharedClient: OkHttpClient
+            get() = com.hdemirbassmusic.music.utils.AppHttpClient.shared
     }
 }
 

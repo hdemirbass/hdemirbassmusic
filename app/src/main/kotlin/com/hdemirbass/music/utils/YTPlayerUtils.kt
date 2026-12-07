@@ -236,7 +236,7 @@ object YTPlayerUtils {
      * Shared by stream resolution and audio downloads so they reuse the same
      * connection context, proxy, DNS rules, and request pool.
      */
-    val httpClient: OkHttpClient = OkHttpClient.Builder()
+    val httpClient: OkHttpClient = AppHttpClient.newBuilder()
         .dns(object : Dns {
             override fun lookup(hostname: String): List<InetAddress> {
                 val addresses = Dns.SYSTEM.lookup(hostname)

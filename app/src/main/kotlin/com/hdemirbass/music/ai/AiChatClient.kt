@@ -28,7 +28,11 @@ import okhttp3.OkHttpClient
 
 /** Sends chat-completions requests using the configured provider URL, model, and API key. */
 object AiChatClient {
-    private val client = OkHttpClient.Builder().callTimeout(120, TimeUnit.SECONDS).build()
+    private val client by lazy {
+        com.hdemirbassmusic.music.utils.AppHttpClient.newBuilder()
+            .callTimeout(120, TimeUnit.SECONDS)
+            .build()
+    }
 
     /** Returns the assistant response, or null if the request fails. */
     suspend fun complete(

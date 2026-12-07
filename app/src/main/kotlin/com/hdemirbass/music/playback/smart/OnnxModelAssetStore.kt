@@ -6,11 +6,20 @@
 package com.hdemirbassmusic.music.playback.smart
 
 import android.content.Context
+import com.hdemirbassmusic.music.jam.JamServerUrlValidator
+import com.hdemirbassmusic.music.utils.YTPlayerUtils
+import okhttp3.Request
 import java.io.File
 import java.io.InputStream
+import java.lang.ref.WeakReference
+import java.net.URI
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 
 /**
  * Extracts and verifies ONNX model files in `noBackupFilesDir` so Android Auto Backup never
@@ -132,6 +141,7 @@ internal object OnnxModelAssetStore {
         expectedSizeBytes: Long,
         expectedSha256: String,
         staleAssetNames: List<String> = emptyList(),
+        remoteUrl: String = "",
     ): File = ensureVerifiedFile(
         targetDir = File(context.noBackupFilesDir, SUBDIR),
         fileName = assetName,
@@ -139,8 +149,58 @@ internal object OnnxModelAssetStore {
         expectedSha256 = expectedSha256,
         legacyDirs = listOf(context.filesDir),
         staleFileNames = staleAssetNames,
-        openSource = { context.assets.open(assetName) },
+        openSource = {
+            val bundled = runCatching { context.assets.open(assetName) }.getOrNull()
+            if (bundled != null) {
+                bundled
+            } else {
+                openConfiguredRemoteModel(remoteUrl, assetName)
+            }
+        },
     )
+
+    /**
+     * Opens a configured HTTPS on-demand download stream when a model is not bundled in `assets/`.
+     * Fails fast when [remoteUrl] is empty or not a valid public HTTPS URL; caller still validates
+     * exact byte length and SHA-256 before moving the `.tmp` file into place.
+     */
+    internal fun openConfiguredRemoteModel(remoteUrl: String, assetName: String): InputStream {
+        val trimmed = remoteUrl.trim()
+        check(trimmed.isNotEmpty()) {
+            "ONNX model $assetName is neither bundled in assets nor configured with a remote URL"
+        }
+        val uri = runCatching { URI(trimmed) }.getOrNull()
+            ?: error("Malformed ONNX model URL for $assetName")
+        check(uri.scheme.equals("https", ignoreCase = true) && uri.rawUserInfo == null) {
+            "ONNX model URL for $assetName must be HTTPS without embedded credentials"
+        }
+        val rawHost = uri.host ?: error("ONNX model URL for $assetName has no host")
+        val normalizedHost = rawHost.removePrefix("[").removeSuffix("]").substringBefore('%')
+        check(
+            !JamServerUrlValidator.isBlockedHost(
+                normalizedHost,
+                isBracketedIpv6 = rawHost.startsWith("[") && rawHost.endsWith("]"),
+            ),
+        ) {
+            "ONNX model URL for $assetName targets a blocked non-public host"
+        }
+        val request = Request.Builder().url(trimmed).build()
+        val response = YTPlayerUtils.httpClient.newCall(request).execute()
+        if (!response.isSuccessful) {
+            val code = response.code
+            response.close()
+            error("Failed to download ONNX model $assetName (HTTP $code)")
+        }
+        return object : java.io.FilterInputStream(response.body.byteStream()) {
+            override fun close() {
+                try {
+                    super.close()
+                } finally {
+                    response.close()
+                }
+            }
+        }
+    }
 
     internal fun sha256(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
@@ -199,5 +259,62 @@ internal object OnnxModelAssetStore {
                 source.renameTo(destination)
             }
         }
+    }
+}
+
+/**
+ * Tracks active ONNX session holders weakly so idle sessions can be closed after [DEFAULT_IDLE_MS]
+ * or immediately during [android.app.Application.onTrimMemory] without blocking active inference.
+ */
+internal object OnnxSessionIdleReleaser {
+    const val DEFAULT_IDLE_MS = 120_000L
+
+    fun interface Releasable {
+        fun releaseIfIdle(maxIdleMs: Long)
+    }
+
+    private val holders = CopyOnWriteArrayList<WeakReference<Releasable>>()
+    private val scheduleLock = Any()
+    private var scheduledSweep: ScheduledFuture<*>? = null
+    private val scheduler by lazy {
+        Executors.newSingleThreadScheduledExecutor { runnable ->
+            Thread(runnable, "onnx-idle-reaper").apply { isDaemon = true }
+        }
+    }
+
+    fun register(holder: Releasable) {
+        prune()
+        if (holders.none { it.get() === holder }) {
+            holders.add(WeakReference(holder))
+        }
+    }
+
+    fun scheduleSweep(delayMs: Long = DEFAULT_IDLE_MS) {
+        synchronized(scheduleLock) {
+            scheduledSweep?.cancel(false)
+            scheduledSweep = scheduler.schedule(
+                { releaseIdle(DEFAULT_IDLE_MS) },
+                delayMs,
+                TimeUnit.MILLISECONDS,
+            )
+        }
+    }
+
+    fun releaseIdle(maxIdleMs: Long = DEFAULT_IDLE_MS) {
+        val stale = mutableListOf<WeakReference<Releasable>>()
+        for (ref in holders) {
+            val target = ref.get()
+            if (target == null) {
+                stale += ref
+            } else {
+                runCatching { target.releaseIfIdle(maxIdleMs) }
+            }
+        }
+        if (stale.isNotEmpty()) holders.removeAll(stale.toSet())
+    }
+
+    private fun prune() {
+        val stale = holders.filter { it.get() == null }
+        if (stale.isNotEmpty()) holders.removeAll(stale.toSet())
     }
 }

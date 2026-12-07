@@ -5,42 +5,27 @@
 # For more details, see
 #   http://developer.android.com/guide/developing/tools/proguard.html
 
-# WEB_REMIX Streaming - WebView JavaScript interfaces
+# WEB_REMIX Streaming - WebView JavaScript interfaces (keep only classes/methods bridged to JS)
+-keep class com.hdemirbassmusic.music.utils.sabr.EjsNTransformSolver$SolverWebView
 -keepclassmembers class com.hdemirbassmusic.music.utils.sabr.EjsNTransformSolver$SolverWebView {
     @android.webkit.JavascriptInterface public *;
 }
+-keep class com.hdemirbassmusic.music.utils.cipher.CipherWebView
 -keepclassmembers class com.hdemirbassmusic.music.utils.cipher.CipherWebView {
     @android.webkit.JavascriptInterface public *;
 }
+-keep class com.hdemirbassmusic.music.utils.potoken.PoTokenWebView
 -keepclassmembers class com.hdemirbassmusic.music.utils.potoken.PoTokenWebView {
     @android.webkit.JavascriptInterface public *;
 }
-
-# Keep streaming utility classes
--keep class com.hdemirbassmusic.music.utils.cipher.** { *; }
--keep class com.hdemirbassmusic.music.utils.sabr.** { *; }
--keep class com.hdemirbassmusic.music.utils.potoken.** { *; }
-
-# Keep coroutine continuation for WebView callbacks
 -keepclassmembers class * {
-    void resume(...);
-    void resumeWithException(...);
+    @android.webkit.JavascriptInterface <methods>;
 }
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
-
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
-
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Keep coroutine continuation callbacks invoked across WebView bridge boundaries
+-keepclassmembers class * implements kotlin.coroutines.Continuation {
+    void resumeWith(java.lang.Object);
+}
 
 ## Kotlin Serialization
 # Keep `Companion` object fields of serializable classes.
@@ -51,19 +36,19 @@
 }
 
 # Keep `serializer()` on companion objects (both default and named) of serializable classes.
--if @kotlinx.serialization.Serializable class ** {
-    static **$* *;
+-if @kotlinx.serialization.Serializable class **
+-keepclasseswithmembers class <1>$Companion {
+    kotlinx.serialization.KSerializer serializer(...);
 }
--keepclasseswithmembers class <2>$<3> {
+-if @kotlinx.serialization.Serializable class **
+-keepclasseswithmembers class <1>$*$Companion {
     kotlinx.serialization.KSerializer serializer(...);
 }
 
 # Keep `INSTANCE.serializer()` of serializable objects.
--if @kotlinx.serialization.Serializable class ** {
-    public static ** INSTANCE;
-}
+-if @kotlinx.serialization.Serializable class **
 -keepclasseswithmembers class <1> {
-    public static <1> INSTANCE;
+    public static ** INSTANCE;
     kotlinx.serialization.KSerializer serializer(...);
 }
 
@@ -86,12 +71,10 @@
 -keep class org.schabi.newpipe.extractor.services.youtube.protos.** { *; }
 -keep class org.schabi.newpipe.extractor.timeago.patterns.** { *; }
 -keep class org.mozilla.javascript.** { *; }
--keep class org.mozilla.javascript.engine.** { *; }
 -dontwarn org.mozilla.javascript.JavaToJSONConverters
 -dontwarn org.mozilla.javascript.tools.**
 -keep class javax.script.** { *; }
 -dontwarn javax.script.**
--keep class jdk.dynalink.** { *; }
 -dontwarn jdk.dynalink.**
 
 ## Logging (does not affect Timber)
@@ -99,91 +82,56 @@
     public static boolean isLoggable(java.lang.String, int);
     public static int v(...);
     public static int d(...);
-    ## Leave in release builds
-    #public static int i(...);
-    #public static int w(...);
-    #public static int e(...);
 }
 
-# Generated automatically by the Android Gradle plugin.
+# Optional desktop beans classes referenced transitively
 -dontwarn java.beans.BeanDescriptor
 -dontwarn java.beans.BeanInfo
 -dontwarn java.beans.IntrospectionException
 -dontwarn java.beans.Introspector
 -dontwarn java.beans.PropertyDescriptor
 
-# Keep all classes within the kuromoji package
+# Kuromoji loads dictionary/tokenizer implementation classes reflectively
 -keep class com.atilika.kuromoji.** { *; }
 
-## Queue Persistence Rules
-# Keep queue-related classes to prevent serialization issues in release builds
+## Queue Persistence Rules (Java Serializable models)
 -keep class com.hdemirbassmusic.music.models.PersistQueue { *; }
 -keep class com.hdemirbassmusic.music.models.PersistPlayerState { *; }
 -keep class com.hdemirbassmusic.music.models.QueueData { *; }
 -keep class com.hdemirbassmusic.music.models.QueueType { *; }
--keep class com.hdemirbassmusic.music.playback.queues.** { *; }
 
-# Keep serialization methods for queue persistence
 -keepclassmembers class * implements java.io.Serializable {
+    static final long serialVersionUID;
+    private static final java.io.ObjectStreamField[] serialPersistentFields;
     private void writeObject(java.io.ObjectOutputStream);
     private void readObject(java.io.ObjectInputStream);
+    java.lang.Object writeReplace();
+    java.lang.Object readResolve();
 }
 
-## UCrop Rules
--dontwarn com.yalantis.ucrop**
--keep class com.yalantis.ucrop** { *; }
--keep interface com.yalantis.ucrop** { *; }
+## UCrop (keep Activities/Views resolved via XML/reflection)
+-dontwarn com.yalantis.ucrop.**
+-keep class com.yalantis.ucrop.UCropActivity { *; }
+-keep class com.yalantis.ucrop.view.** { *; }
 
-## Google Cast Rules
--keep class com.hdemirbassmusic.music.cast.** { *; }
--keep class com.google.android.gms.cast.** { *; }
--keep class androidx.mediarouter.** { *; }
-
-## JSoup re2j optional dependency
--dontwarn com.google.re2j.**
-
-# Vibra fingerprint library
--keep class com.hdemirbassmusic.music.recognition.VibraSignature { *; }
--keepclassmembers class com.hdemirbassmusic.music.recognition.VibraSignature {
-    native <methods>;
+## Google Cast OptionsProvider referenced by name in gms AndroidManifest.xml
+# (play-services-cast-framework and androidx.mediarouter ship their own consumer rules)
+-keep class com.hdemirbassmusic.music.cast.CastOptionsProvider {
+    public <init>();
 }
 
-## Kotlin Reflection Fix
+## Kotlin Metadata (avoid keeping all of kotlin.reflect.**)
 -keep class kotlin.Metadata { *; }
--keep class kotlin.reflect.** { *; }
 -dontwarn kotlin.reflect.**
 
-## Ktor Serialization
--keep class io.ktor.** { *; }
--keepclassmembers class io.ktor.** { *; }
+## Ktor (relies on Ktor's own AAR consumer rules instead of keeping every io.ktor.** class)
 -dontwarn io.ktor.**
 
-## Shazam Models
--keep class com.music.shazamkit.models.** { *; }
--keepclassmembers class com.music.shazamkit.models.** {
-    *;
-}
-
-## Kotlinx Serialization
--keepattributes *Annotation*
--keepclassmembers class com.music.shazamkit.models.** {
-    *** Companion;
-}
--keepclasseswithmembers class com.music.shazamkit.models.** {
-    kotlinx.serialization.KSerializer serializer(...);
-}
-
-## Listen Together Serialization
--keep class com.hdemirbassmusic.music.listentogether.** { *; }
--keepclassmembers class com.hdemirbassmusic.music.listentogether.** {
-    *;
-}
--keepclassmembers class com.hdemirbassmusic.music.listentogether.** {
-    *** Companion;
-}
--keepclasseswithmembers class com.hdemirbassmusic.music.listentogether.** {
-    kotlinx.serialization.KSerializer serializer(...);
-}
+# Keep @Serializable Shazam and Listen Together wire models without retaining unrelated logic classes
+-if @kotlinx.serialization.Serializable class com.music.shazamkit.models.**
+-keep class <1> { *; }
+-if @kotlinx.serialization.Serializable class com.hdemirbassmusic.music.listentogether.**
+-keep class <1> { *; }
 
 # ONNX Runtime's native code looks up its Java classes (OrtException, OrtSession, ...)
 # by name via JNI; renamed classes abort the process in OrtSession.createSession.
@@ -191,8 +139,6 @@
 
 # jaudiotagger maps generic FieldKeys to format-specific frame/atom ids through static
 # enum tables (TagOptionSingleton / *Frames), and readers are resolved per extension.
-# Stripping the lookup tables or reader classes breaks embedded-lyrics detection in
-# release builds only, where it is hard to notice.
 -keep class org.jaudiotagger.** { *; }
 -dontwarn org.jaudiotagger.**
 

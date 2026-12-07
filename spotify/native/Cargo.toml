@@ -56,8 +56,9 @@ librespot-playback = { path = "vendor/librespot-playback" }
 librespot-connect = { path = "vendor/librespot-connect" }
 
 [profile.release]
-opt-level = 3
-lto = "thin"
+# Optimize native .so footprint for mobile distribution while keeping panic unwinding.
+opt-level = "z"
+lto = "fat"
 codegen-units = 1
 strip = "symbols"
 # Deliberately unwinding, not aborting.

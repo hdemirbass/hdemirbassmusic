@@ -25,7 +25,14 @@ target_include_directories(hdemirbassmusic_analysis PRIVATE
 
 # -ffast-math is deliberately NOT enabled: the analyzer's log/mel-adjacent
 # arithmetic (see audio_analysis.cpp) is tuned against exact IEEE behaviour.
-target_compile_options(hdemirbassmusic_analysis PRIVATE -O3 -fvisibility=hidden)
+# Optimize for binary size and place code/data in separate sections for linker GC.
+target_compile_options(hdemirbassmusic_analysis PRIVATE
+    -Os
+    -fvisibility=hidden
+    -fvisibility-inlines-hidden
+    -ffunction-sections
+    -fdata-sections
+)
 
 find_library(log-lib log)
 target_link_libraries(hdemirbassmusic_analysis ${log-lib} c++_static c++abi)
@@ -34,4 +41,7 @@ target_link_libraries(hdemirbassmusic_analysis ${log-lib} c++_static c++abi)
 # defaults to 4 KB ELF segment alignment and the loader refuses/degrades the
 # library at runtime (surfaces as a silent System.loadLibrary failure, not a
 # crash, since callers wrap it in runCatching).
-target_link_options(hdemirbassmusic_analysis PRIVATE "-Wl,-z,max-page-size=16384")
+target_link_options(hdemirbassmusic_analysis PRIVATE
+    "-Wl,--gc-sections"
+    "-Wl,-z,max-page-size=16384"
+)

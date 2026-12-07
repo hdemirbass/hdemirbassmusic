@@ -20,7 +20,7 @@ import java.util.concurrent.TimeUnit
 import timber.log.Timber
 
 object OpenRouterStreamingService {
-    private val client = OkHttpClient.Builder()
+    private val client = com.hdemirbassmusic.music.utils.AppHttpClient.newBuilder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(120, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)

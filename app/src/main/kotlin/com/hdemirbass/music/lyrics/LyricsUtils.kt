@@ -310,7 +310,26 @@ object LyricsUtils {
 
     private fun isCyrillic(char: Char): Boolean = char in '\u0400'..'\u04FF'
 
-    private val kuromojiTokenizer: Tokenizer by lazy { Tokenizer() }
+    private val kuromojiLock = Any()
+    @Volatile
+    private var kuromojiRef: java.lang.ref.SoftReference<Tokenizer>? = null
+
+    private fun kuromojiTokenizer(): Tokenizer {
+        kuromojiRef?.get()?.let { return it }
+        return synchronized(kuromojiLock) {
+            kuromojiRef?.get() ?: Tokenizer().also {
+                kuromojiRef = java.lang.ref.SoftReference(it)
+            }
+        }
+    }
+
+    /** Releases the cached Kuromoji IPADIC tokenizer (~40–60 MB heap) under memory pressure. */
+    fun releaseKuromoji() {
+        synchronized(kuromojiLock) {
+            kuromojiRef?.clear()
+            kuromojiRef = null
+        }
+    }
 
     private val ASCII_PUNCTUATION_SPACING_REGEX = Regex("\\s+([,.!?;:])")
     private val CJK_PUNCTUATION_SPACING_REGEX =
@@ -374,7 +393,7 @@ object LyricsUtils {
     }
 
     suspend fun romanizeJapanese(text: String): String = withContext(Dispatchers.Default) {
-        val tokens = kuromojiTokenizer.tokenize(text)
+        val tokens = kuromojiTokenizer().tokenize(text)
         val romanizedTokens = tokens.mapIndexed { index, token ->
             val currentReading = if (token.reading.isNullOrEmpty() || token.reading == "*") {
                 token.surface

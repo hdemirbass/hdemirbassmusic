@@ -48,20 +48,33 @@ class BeatTracker(private val context: Context) {
 
     @Volatile private var session: OrtSession? = null
     private var sessionOptions: OrtSession.SessionOptions? = null
+    private var inFlight = 0
+    private var pendingRelease = false
+    private var lastUsedMs = 0L
     private val lock = Any()
+    // Retained strongly on this instance so the WeakReference in OnnxSessionIdleReleaser lives as long as BeatTracker.
+    private val idleHook = OnnxSessionIdleReleaser.Releasable { releaseIfIdle(it) }
 
-    /** Parsing the graph is far too expensive to repeat per track, so one session is kept. */
-    private fun session(): OrtSession? {
-        session?.let { return it }
+    init {
+        OnnxSessionIdleReleaser.register(idleHook)
+    }
+
+    /** Parsing the graph is expensive, so one session is kept while active and released when idle. */
+    private fun acquireSession(): OrtSession? {
         synchronized(lock) {
-            session?.let { return it }
-            return runCatching {
+            session?.let {
+                inFlight++
+                pendingRelease = false
+                return it
+            }
+            val created = runCatching {
                 val file = OnnxModelAssetStore.ensureBundledAsset(
                     context = context,
                     assetName = MODEL_ASSET,
                     expectedSizeBytes = MODEL_SIZE_BYTES,
                     expectedSha256 = MODEL_SHA256,
                     staleAssetNames = listOf(STALE_MODEL_ASSET),
+                    remoteUrl = com.hdemirbassmusic.music.BuildConfig.BEAT_MODEL_URL,
                 )
                 val options = OrtSession.SessionOptions().apply {
                     setIntraOpNumThreads(INFERENCE_THREADS)
@@ -83,8 +96,35 @@ class BeatTracker(private val context: Context) {
                     throw error
                 }
             }.onFailure { Log.w(TAG, "Beat model unavailable; falling back to no grid", it) }
-                .getOrNull()
+                .getOrNull() ?: return null
+            inFlight++
+            pendingRelease = false
+            return created
         }
+    }
+
+    private fun releaseSessionUse() {
+        var shouldSchedule = false
+        synchronized(lock) {
+            if (inFlight > 0) inFlight--
+            lastUsedMs = System.currentTimeMillis()
+            if (inFlight == 0 && pendingRelease) {
+                closeSessionLocked()
+            } else if (inFlight == 0 && session != null) {
+                shouldSchedule = true
+            }
+        }
+        if (shouldSchedule) {
+            OnnxSessionIdleReleaser.scheduleSweep()
+        }
+    }
+
+    private fun closeSessionLocked() {
+        pendingRelease = false
+        runCatching { session?.close() }
+        session = null
+        runCatching { sessionOptions?.close() }
+        sessionOptions = null
     }
 
     /**
@@ -94,7 +134,6 @@ class BeatTracker(private val context: Context) {
      * back onto the full track's timeline rather than starting at zero.
      */
     fun track(pcm: FloatArray, offsetSeconds: Double = 0.0): Grid? {
-        val active = session() ?: return null
         val melStarted = System.currentTimeMillis()
         val spectrogram = MelSpectrogram.compute(pcm) ?: return null
         val melMs = System.currentTimeMillis() - melStarted
@@ -102,7 +141,13 @@ class BeatTracker(private val context: Context) {
         val beatLogits = FloatArray(spectrogram.frames)
         val downbeatLogits = FloatArray(spectrogram.frames)
         val inferStarted = System.currentTimeMillis()
-        if (!infer(active, spectrogram, beatLogits, downbeatLogits)) return null
+        val active = acquireSession() ?: return null
+        val ok = try {
+            infer(active, spectrogram, beatLogits, downbeatLogits)
+        } finally {
+            releaseSessionUse()
+        }
+        if (!ok) return null
         Log.d(
             TAG,
             "mel ${melMs}ms (${spectrogram.frames} frames) " +
@@ -190,12 +235,26 @@ class BeatTracker(private val context: Context) {
         true
     }.onFailure { Log.w(TAG, "Beat inference failed", it) }.getOrDefault(false)
 
+    internal fun releaseIfIdle(maxIdleMs: Long) {
+        synchronized(lock) {
+            if (session == null) return
+            if (inFlight > 0) {
+                if (maxIdleMs == 0L) pendingRelease = true
+                return
+            }
+            if (maxIdleMs == 0L || System.currentTimeMillis() - lastUsedMs >= maxIdleMs) {
+                closeSessionLocked()
+            }
+        }
+    }
+
     fun release() {
         synchronized(lock) {
-            runCatching { session?.close() }
-            session = null
-            runCatching { sessionOptions?.close() }
-            sessionOptions = null
+            if (inFlight > 0) {
+                pendingRelease = true
+            } else {
+                closeSessionLocked()
+            }
         }
     }
 

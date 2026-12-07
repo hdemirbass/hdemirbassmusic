@@ -18,7 +18,11 @@ object AiKeyCheck {
         data class Fails(val reason: String) : Result
     }
 
-    private val client = OkHttpClient.Builder().callTimeout(60, TimeUnit.SECONDS).build()
+    private val client by lazy {
+        com.hdemirbassmusic.music.utils.AppHttpClient.newBuilder()
+            .callTimeout(60, TimeUnit.SECONDS)
+            .build()
+    }
 
     suspend fun verify(provider: String, baseUrl: String, model: String, apiKey: String): Result =
         withContext(Dispatchers.IO) {

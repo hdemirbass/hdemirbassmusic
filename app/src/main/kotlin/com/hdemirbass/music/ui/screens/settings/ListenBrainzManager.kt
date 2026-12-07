@@ -25,7 +25,8 @@ object ListenBrainzManager {
     private var scope: CoroutineScope? = null
     private var job: Job? = null
     private var lifecycleObserver: Any? = null
-    private val httpClient = OkHttpClient()
+    private val httpClient: OkHttpClient
+        get() = com.hdemirbassmusic.music.utils.AppHttpClient.shared
 
     private val _lastSubmitTime = MutableStateFlow<Long?>(null)
     val lastSubmitTimeFlow = _lastSubmitTime.asStateFlow()

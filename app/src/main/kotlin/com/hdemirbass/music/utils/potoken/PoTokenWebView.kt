@@ -324,7 +324,8 @@ class PoTokenWebView private constructor(
                 "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.3"
         private const val JS_INTERFACE = "PoTokenWebView"
 
-        private val baseHttpClient: OkHttpClient by lazy { OkHttpClient() }
+        private val baseHttpClient: OkHttpClient
+            get() = com.hdemirbassmusic.music.utils.AppHttpClient.shared
         private val httpClientLock = Any()
         @Volatile private var cachedProxy: com.music.innertube.InnertubeProxySettings? = null
         @Volatile private var cachedProxyAuth: String? = null

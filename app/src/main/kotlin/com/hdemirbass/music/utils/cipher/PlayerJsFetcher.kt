@@ -15,9 +15,28 @@ object PlayerJsFetcher {
     private const val PLAYER_JS_URL_TEMPLATE = "https://www.youtube.com/s/player/%s/player_ias.vflset/en_GB/base.js"
     private const val CACHE_TTL_MS = 6 * 60 * 60 * 1000L // 6 hours
 
-    private val httpClient = OkHttpClient.Builder()
-        .proxy(YouTube.proxy.toJavaProxy())
-        .build()
+    // Reuse shared OkHttp pool and resolve YouTube.proxy dynamically instead of freezing it at class init.
+    private val httpClient: OkHttpClient by lazy {
+        com.hdemirbassmusic.music.utils.AppHttpClient.newBuilder()
+            .proxySelector(object : java.net.ProxySelector() {
+                override fun select(uri: java.net.URI?): List<java.net.Proxy> =
+                    listOf(YouTube.proxy.toJavaProxy() ?: java.net.Proxy.NO_PROXY)
+
+                override fun connectFailed(
+                    uri: java.net.URI?,
+                    sa: java.net.SocketAddress?,
+                    ioe: java.io.IOException?,
+                ) {
+                    Timber.tag(TAG).w(ioe, "Proxy connection failed for player JS URI: %s", uri)
+                }
+            })
+            .proxyAuthenticator { _, response ->
+                val auth = YouTube.proxyAuth ?: return@proxyAuthenticator null
+                if (response.request.header("Proxy-Authorization") != null) null
+                else response.request.newBuilder().header("Proxy-Authorization", auth).build()
+            }
+            .build()
+    }
 
     // Regex to extract player hash from iframe_api response
     private val PLAYER_HASH_REGEX = Regex("""\\?/s\\?/player\\?/([a-zA-Z0-9_-]+)\\?/""")

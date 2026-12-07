@@ -64,6 +64,14 @@ android {
         // 0 for local/stable builds, which makes any published nightly look newer.
         val nightlyRun = (project.findProperty("nightlyRun") as String?)?.toIntOrNull() ?: 0
         buildConfigField("int", "NIGHTLY_RUN", nightlyRun.toString())
+
+        // Optional hosted HTTPS URLs for future on-demand ONNX model downloads (empty = bundled asset only).
+        // Never hardcode placeholder URLs; pass -PvocalModelUrl=... / -PbeatModelUrl=... only when real
+        // hosted artifacts matching the pinned SHA-256 digests are published.
+        val vocalModelUrl = ((project.findProperty("vocalModelUrl") as String?) ?: "").trim().replace("\"", "\\\"")
+        val beatModelUrl = ((project.findProperty("beatModelUrl") as String?) ?: "").trim().replace("\"", "\\\"")
+        buildConfigField("String", "VOCAL_MODEL_URL", "\"$vocalModelUrl\"")
+        buildConfigField("String", "BEAT_MODEL_URL", "\"$beatModelUrl\"")
     }
     
 
@@ -226,7 +234,10 @@ android {
 
     packaging {
         jniLibs {
-            useLegacyPackaging = false
+            // Compress native .so libraries inside directly distributed GitHub/F-Droid APKs
+            // (cuts APK download size substantially; ELF 16 KB segment alignment is preserved
+            // once extracted). Pass -PuseLegacyPackaging=false for Play App Bundle (AAB) builds.
+            useLegacyPackaging = (findProperty("useLegacyPackaging") as String?)?.toBooleanStrictOrNull() ?: true
             keepDebugSymbols += listOf(
                 "**/libandroidx.graphics.path.so",
                 "**/libdatastore_shared_counter.so"
@@ -344,7 +355,13 @@ dependencies {
     // FFmpeg audio decoder fallback for local files the platform MediaCodec can't
     // decode (e.g. ALAC — no AOSP device ships a decoder for it). Only engages when
     // the platform has no decoder for a format; every existing decode path is untouched.
-    implementation(libs.nextlib.media3ext)
+    // Pass -PcustomFfmpegArtifact=<group:artifact:version> to substitute a slim audio-only build.
+    val customFfmpegArtifact = (findProperty("customFfmpegArtifact") as String?)?.trim()?.takeIf { it.isNotEmpty() }
+    if (customFfmpegArtifact != null) {
+        implementation(customFfmpegArtifact)
+    } else {
+        implementation(libs.nextlib.media3ext)
+    }
 
     // Google Cast - only included in GMS flavor (not available in F-Droid/FOSS builds)
     "gmsImplementation"(libs.media3.cast)
