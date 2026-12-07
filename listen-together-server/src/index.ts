@@ -20,6 +20,7 @@ export interface Env {
   ROOM_TTL_HOURS: string;
   MAX_EXTENSIONS: string;
   MAX_MEMBERS: string;
+  ENABLE_TEST_CLIENT?: string;
 }
 
 /**
@@ -70,8 +71,12 @@ export default {
       return json({ ok: true });
     }
 
-    // Browser-based second participant, for testing without a second phone.
+    // Browser-based second participant, gated behind an explicit dev flag so
+    // production Workers do not expose an unauthenticated test harness.
     if (url.pathname === '/test') {
+      if (env.ENABLE_TEST_CLIENT !== 'true') {
+        return json({ error: 'not_found' }, 404);
+      }
       return new Response(TEST_CLIENT_HTML, {
         headers: { 'content-type': 'text/html; charset=utf-8' },
       });
@@ -99,7 +104,7 @@ export default {
           }
         } catch (e) {
           console.error('claim failed', code, String(e), (e as Error)?.stack);
-          return json({ error: 'claim_failed', detail: String(e) }, 500);
+          return json({ error: 'claim_failed' }, 500);
         }
       }
       return json({ error: 'could_not_allocate_room' }, 503);
@@ -108,7 +113,7 @@ export default {
     // wss://host/room/<CODE>
     const match = url.pathname.match(/^\/room\/([A-Z0-9]{4,12})$/i);
     if (match) {
-      if (request.headers.get('Upgrade') !== 'websocket') {
+      if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
         return new Response('expected websocket', { status: 426 });
       }
       // Walking the code space means many connects from one IP in a short

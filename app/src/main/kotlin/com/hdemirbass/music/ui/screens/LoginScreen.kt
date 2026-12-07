@@ -6,8 +6,10 @@
 package com.hdemirbassmusic.music.ui.screens
 
 import android.annotation.SuppressLint
+import android.net.Uri
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.webkit.WebSettingsCompat
@@ -26,6 +28,7 @@ import com.hdemirbassmusic.music.ui.ios.compat.Icon
 import com.hdemirbassmusic.music.ui.ios.compat.Text
 import com.hdemirbassmusic.music.ui.ios.compat.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -113,11 +116,19 @@ fun LoginScreen(
             factory = { webViewContext ->
                 WebView(webViewContext).apply {
                     webViewClient = object : WebViewClient() {
-                        override fun onPageFinished(view: WebView, url: String?) {
-                            loadUrl("javascript:Android.onRetrieveVisitorData(window.yt.config_.VISITOR_DATA)")
-                            loadUrl("javascript:Android.onRetrieveDataSyncId(window.yt.config_.DATASYNC_ID)")
+                        override fun shouldOverrideUrlLoading(
+                            view: WebView,
+                            request: WebResourceRequest,
+                        ): Boolean = !request.url.isAllowedGoogleAuthUrl()
 
-                            if (url?.startsWith("https://music.youtube.com") == true && !hasCompletedLogin) {
+                        override fun onPageFinished(view: WebView, url: String?) {
+                            val parsed = url?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                            if (parsed?.isAllowedYouTubeBridgeUrl() == true) {
+                                loadUrl("javascript:Android.onRetrieveVisitorData(window.yt.config_.VISITOR_DATA)")
+                                loadUrl("javascript:Android.onRetrieveDataSyncId(window.yt.config_.DATASYNC_ID)")
+                            }
+
+                            if (parsed?.isAllowedYouTubeBridgeUrl() == true && !hasCompletedLogin) {
                                 val cookie = CookieManager.getInstance().getCookie(url) ?: return
                                 // Guest pages can set visitor cookies, so require an authenticated account.
                                 if (!cookie.hasYouTubeAccountSession()) return
@@ -220,23 +231,32 @@ fun LoginScreen(
                         // X-Requested-With header at all.
                         WebSettingsCompat.setRequestedWithHeaderOriginAllowList(settings, emptySet())
                     }
+                    val webViewInstance = this
                     addJavascriptInterface(object {
                         @JavascriptInterface
                         fun onRetrieveVisitorData(newVisitorData: String?) {
                             if (!newVisitorData.isNullOrBlank() && newVisitorData != "null") {
                                 // Decode bridge values before sending them in authenticated requests.
-                                val decoded = android.net.Uri.decode(newVisitorData)
-                                liveVisitorData.set(decoded)
-                                visitorData = decoded
+                                val decoded = Uri.decode(newVisitorData)
+                                webViewInstance.post {
+                                    val current = webViewInstance.url?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                                    if (current?.isAllowedYouTubeBridgeUrl() != true) return@post
+                                    liveVisitorData.set(decoded)
+                                    visitorData = decoded
+                                }
                             }
                         }
                         @JavascriptInterface
                         fun onRetrieveDataSyncId(newDataSyncId: String?) {
                             // Preserve the `||` suffix because it identifies alternate channels.
                             if (!newDataSyncId.isNullOrBlank() && newDataSyncId != "null") {
-                                val decoded = android.net.Uri.decode(newDataSyncId)
-                                liveDataSyncId.set(decoded)
-                                dataSyncId = decoded
+                                val decoded = Uri.decode(newDataSyncId)
+                                webViewInstance.post {
+                                    val current = webViewInstance.url?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                                    if (current?.isAllowedYouTubeBridgeUrl() != true) return@post
+                                    liveDataSyncId.set(decoded)
+                                    dataSyncId = decoded
+                                }
                             }
                         }
                     }, "Android")
@@ -248,10 +268,41 @@ fun LoginScreen(
 
     }
 
+    DisposableEffect(Unit) {
+        onDispose {
+            webViewRef.value?.apply {
+                stopLoading()
+                removeJavascriptInterface("Android")
+                loadUrl("about:blank")
+                destroy()
+            }
+            webViewRef.value = null
+        }
+    }
+
     BackHandler(enabled = webViewRef.value?.canGoBack() == true) {
         webViewRef.value?.goBack()
     }
 }
+
+private val ALLOWED_AUTH_HOSTS = setOf(
+    "accounts.google.com",
+    "music.youtube.com",
+    // Google sign-in redirects through accounts.youtube.com/accounts/SetSID to hand cookies to YouTube Music.
+    "accounts.youtube.com",
+)
+
+private val ALLOWED_BRIDGE_HOSTS = setOf(
+    "music.youtube.com",
+)
+
+internal fun Uri.isAllowedGoogleAuthUrl(): Boolean =
+    scheme.equals("https", ignoreCase = true) &&
+        host?.lowercase(java.util.Locale.ROOT) in ALLOWED_AUTH_HOSTS
+
+internal fun Uri.isAllowedYouTubeBridgeUrl(): Boolean =
+    scheme.equals("https", ignoreCase = true) &&
+        host?.lowercase(java.util.Locale.ROOT) in ALLOWED_BRIDGE_HOSTS
 
 private fun String.hasYouTubeAccountSession(): Boolean {
     if (isBlank()) return false

@@ -6,8 +6,10 @@
 package com.hdemirbassmusic.music.ui.screens
 
 import android.annotation.SuppressLint
+import android.net.Uri
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
@@ -19,6 +21,7 @@ import com.hdemirbassmusic.music.ui.ios.compat.Icon
 import com.hdemirbassmusic.music.ui.ios.compat.Text
 import com.hdemirbassmusic.music.ui.ios.compat.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -90,10 +93,19 @@ fun SwitchChannelScreen(navController: NavController) {
                 WebView(webViewContext).apply {
                     settings.javaScriptEnabled = true
                     webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(
+                            view: WebView,
+                            request: WebResourceRequest,
+                        ): Boolean = !request.url.isAllowedGoogleAuthUrl()
+
                         override fun onPageFinished(view: WebView, url: String?) {
-                            loadUrl("javascript:Android.onRetrieveDataSyncId(window.yt.config_.DATASYNC_ID)")
+                            val parsed = url?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                            if (parsed?.isAllowedYouTubeBridgeUrl() == true) {
+                                loadUrl("javascript:Android.onRetrieveDataSyncId(window.yt.config_.DATASYNC_ID)")
+                            }
                         }
                     }
+                    val webViewInstance = this
                     addJavascriptInterface(object {
                         @JavascriptInterface
                         fun onRetrieveDataSyncId(newDataSyncIdRaw: String?) {
@@ -101,34 +113,39 @@ fun SwitchChannelScreen(navController: NavController) {
                             // this back still percent-encoded ("%3D%3D" instead of "=="),
                             // corrupting every authenticated request's session context. Decode
                             // is a no-op on an already-clean value.
-                            val newDataSyncId = newDataSyncIdRaw?.let { android.net.Uri.decode(it) }
-                            if (newDataSyncId != null && newDataSyncId.isNotEmpty() && newDataSyncId != dataSyncId) {
-                                dataSyncId = newDataSyncId
-                                YouTube.dataSyncId = newDataSyncId
+                            val newDataSyncId = newDataSyncIdRaw?.let { Uri.decode(it) }
+                            if (newDataSyncId.isNullOrEmpty() || newDataSyncId == "null") return
+                            webViewInstance.post {
+                                val current = webViewInstance.url?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                                if (current?.isAllowedYouTubeBridgeUrl() != true) return@post
+                                if (newDataSyncId != dataSyncId) {
+                                    dataSyncId = newDataSyncId
+                                    YouTube.dataSyncId = newDataSyncId
 
-                                // Refresh the cookie because Google may rotate it during a channel switch.
-                                CookieManager.getInstance().getCookie("https://music.youtube.com")
-                                    ?.takeIf { it.isNotBlank() }
-                                    ?.let { freshCookie ->
-                                        innerTubeCookie = freshCookie
-                                        YouTube.cookie = freshCookie
-                                    }
-
-                                switched = true
-                                Toast.makeText(context, context.getString(R.string.switch_channel_success), Toast.LENGTH_SHORT).show()
-
-                                // Refresh the saved-account list so a channel discovered
-                                // through this WebView flow is also available for instant
-                                // tap-to-switch afterwards, without a WebView round-trip.
-                                coroutineScope.launch {
-                                    YouTube.getAccountChannels().getOrNull()
-                                        ?.mapNotNull { c ->
-                                            c.dataSyncId?.let { id ->
-                                                SavedAccount(id, c.name, c.channelHandle, c.thumbnailUrl)
-                                            }
+                                    // Refresh the cookie because Google may rotate it during a channel switch.
+                                    CookieManager.getInstance().getCookie("https://music.youtube.com")
+                                        ?.takeIf { it.isNotBlank() }
+                                        ?.let { freshCookie ->
+                                            innerTubeCookie = freshCookie
+                                            YouTube.cookie = freshCookie
                                         }
-                                        ?.takeIf { it.isNotEmpty() }
-                                        ?.let { channels -> savedAccountsJson = channels.toJson() }
+
+                                    switched = true
+                                    Toast.makeText(context, context.getString(R.string.switch_channel_success), Toast.LENGTH_SHORT).show()
+
+                                    // Refresh the saved-account list so a channel discovered
+                                    // through this WebView flow is also available for instant
+                                    // tap-to-switch afterwards, without a WebView round-trip.
+                                    coroutineScope.launch {
+                                        YouTube.getAccountChannels().getOrNull()
+                                            ?.mapNotNull { c ->
+                                                c.dataSyncId?.let { id ->
+                                                    SavedAccount(id, c.name, c.channelHandle, c.thumbnailUrl)
+                                                }
+                                            }
+                                            ?.takeIf { it.isNotEmpty() }
+                                            ?.let { channels -> savedAccountsJson = channels.toJson() }
+                                    }
                                 }
                             }
                         }
@@ -139,6 +156,18 @@ fun SwitchChannelScreen(navController: NavController) {
             }
         )
 
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            webViewRef.value?.apply {
+                stopLoading()
+                removeJavascriptInterface("Android")
+                loadUrl("about:blank")
+                destroy()
+            }
+            webViewRef.value = null
+        }
     }
 
     BackHandler(enabled = webViewRef.value?.canGoBack() == true) {

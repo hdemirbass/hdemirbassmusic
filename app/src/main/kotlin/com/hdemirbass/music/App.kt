@@ -220,24 +220,37 @@ class App : Application(), SingletonImageLoader.Factory {
             val password = settings[ProxyPasswordKey].orEmpty()
             val type = settings[ProxyTypeKey].toEnum(defaultValue = Proxy.Type.HTTP)
 
-            if (username.isNotEmpty() || password.isNotEmpty()) {
-                if (type == Proxy.Type.HTTP) {
-                    YouTube.proxyAuth = Credentials.basic(username, password)
-                } else {
-                    Authenticator.setDefault(object : Authenticator() {
-                        override fun getPasswordAuthentication(): PasswordAuthentication =
-                            PasswordAuthentication(username, password.toCharArray())
-                    })
-                }
-            }
             try {
                 settings[ProxyUrlKey]?.takeIf { it.isNotBlank() }?.let {
                     val address = it.toInetSocketAddress()
+                    val proxyHost = address.hostString
+                    val proxyPort = address.port
                     YouTube.proxy = InnertubeProxySettings(
                         type = if (type == Proxy.Type.SOCKS) ProxyType.SOCKS else ProxyType.HTTP,
-                        host = address.hostString,
-                        port = address.port,
+                        host = proxyHost,
+                        port = proxyPort,
                     )
+                    if (username.isNotEmpty() || password.isNotEmpty()) {
+                        if (type == Proxy.Type.HTTP) {
+                            YouTube.proxyAuth = Credentials.basic(username, password)
+                        } else {
+                            // Never leak proxy credentials to arbitrary HTTP origin/401 challenges.
+                            Authenticator.setDefault(object : Authenticator() {
+                                override fun getPasswordAuthentication(): PasswordAuthentication? {
+                                    val isProxyAuth = requestorType == RequestorType.PROXY ||
+                                        requestingProtocol?.startsWith("SOCKS", ignoreCase = true) == true
+                                    if (!isProxyAuth) return null
+                                    val hostMatches = requestingHost?.equals(proxyHost, ignoreCase = true) == true
+                                    val portMatches = requestingPort == proxyPort
+                                    return if (hostMatches && portMatches) {
+                                        PasswordAuthentication(username, password.toCharArray())
+                                    } else {
+                                        null
+                                    }
+                                }
+                            })
+                        }
+                    }
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
@@ -443,6 +456,14 @@ class App : Application(), SingletonImageLoader.Factory {
             YouTube.cookie = null
             YouTube.visitorData = null
             YouTube.dataSyncId = null
+            // Synchronously purge the MMKV startup mirror so a fast restart cannot revive a logged-out session.
+            runCatching {
+                val mirror = MMKV.mmkvWithID(AUTH_CACHE_ID)
+                mirror.removeValueForKey(InnerTubeCookieKey.name)
+                mirror.removeValueForKey(VisitorDataKey.name)
+                mirror.removeValueForKey(DataSyncIdKey.name)
+                mirror.sync()
+            }.onFailure { Timber.w(it, "forgetAccount: Failed to clear MMKV auth mirror") }
             Timber.d("forgetAccount: YouTube auth state cleared")
 
             // Remove WebView cookies so logout does not silently sign back in.

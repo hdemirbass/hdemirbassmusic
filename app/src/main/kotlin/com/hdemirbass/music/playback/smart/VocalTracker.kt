@@ -1,4 +1,4 @@
-﻿/*
+/*
  * Ported from Orchard (https://github.com/SFG5453/Orchard).
  *
  * Copyright (C) 2026 SFG545 (original Orchard implementation)
@@ -26,7 +26,6 @@ import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import android.content.Context
 import android.util.Log
-import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
@@ -93,14 +92,13 @@ class VocalTracker(private val context: Context) {
         synchronized(lock) {
             session?.let { return it }
             return runCatching {
-                val file = File(context.filesDir, MODEL_ASSET)
-                if (!file.exists() || file.length() == 0L) {
-                    context.assets.open(MODEL_ASSET).use { input ->
-                        file.outputStream().use { output -> input.copyTo(output) }
-                    }
-                }
-                // One-time eviction of the retired open-unmix checkpoint (~9 MB).
-                File(context.filesDir, STALE_MODEL_ASSET).delete()
+                val file = OnnxModelAssetStore.ensureBundledAsset(
+                    context = context,
+                    assetName = MODEL_ASSET,
+                    expectedSizeBytes = MODEL_SIZE_BYTES,
+                    expectedSha256 = MODEL_SHA256,
+                    staleAssetNames = listOf(STALE_MODEL_ASSET),
+                )
                 val options = OrtSession.SessionOptions().apply {
                     setIntraOpNumThreads(INFERENCE_THREADS)
                     setInterOpNumThreads(1)
@@ -532,6 +530,8 @@ class VocalTracker(private val context: Context) {
     companion object {
         private const val TAG = "hdemirbassmusicVocalTracker"
         private const val MODEL_ASSET = "uvr_mdxnet_9482.onnx"
+        private const val MODEL_SIZE_BYTES = 29_704_436L
+        private const val MODEL_SHA256 = "f4f365207c56deb115bceedff3ad8fe98a751c745f9e370cecec6226b8b47184"
         private const val STALE_MODEL_ASSET = "vocals_umxhq_int8.onnx"
         private const val INFERENCE_THREADS = 1
 

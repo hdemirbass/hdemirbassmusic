@@ -7,7 +7,6 @@ package com.hdemirbassmusic.music
 
 import com.hdemirbassmusic.music.utils.openSearchResults
 
-import ai.onnxruntime.BuildConfig
 import android.content.Intent
 import android.net.Uri
 import androidx.core.net.toUri
@@ -85,7 +84,17 @@ internal class AppIntentRouter(
     private fun openPartyInvite(uri: Uri, navController: NavHostController): Boolean {
         if (!uri.scheme.equals("hdemirbassmusic", ignoreCase = true) || !uri.host.equals("party", ignoreCase = true)) return false
         val code = cleanId(uri.pathSegments.firstOrNull(), min = 4, max = 16) ?: return true
-        partyManagerProvider.get().offerInvite(code, uri.getQueryParameter("server"))
+        val rawServer = uri.getQueryParameter("server")
+        val validatedServer = if (rawServer.isNullOrBlank()) {
+            null
+        } else {
+            com.hdemirbassmusic.music.jam.JamServerUrlValidator.normalizeInviteServer(rawServer)
+                ?: run {
+                    Timber.w("Ignoring invalid party invite server URL")
+                    return true
+                }
+        }
+        partyManagerProvider.get().offerInvite(code, validatedServer)
         navController.navigate("listen_together/party") { launchSingleTop = true }
         return true
     }

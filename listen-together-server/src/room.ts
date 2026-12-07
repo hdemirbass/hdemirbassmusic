@@ -19,6 +19,64 @@
 import { C2S, S2C, encode, type ControlMode, type RoomState, type TrackInfo, type UserInfo } from './protocol';
 import type { Env } from './index';
 
+// Wire/storage hardening caps (Cloudflare DO value limit is 128 KiB).
+const MAX_WS_MESSAGE_BYTES = 32 * 1024;
+const MAX_QUEUE_LENGTH = 100;
+const MAX_TOTAL_SUGGESTIONS = 60;
+const MAX_POSITION_MS = 24 * 60 * 60 * 1000;
+const MAX_DURATION_MS = 24 * 60 * 60 * 1000;
+const MAX_ID_LEN = 128;
+const MAX_TITLE_LEN = 200;
+const MAX_ARTIST_LEN = 200;
+const MAX_ALBUM_LEN = 200;
+const MAX_THUMBNAIL_LEN = 1024;
+const MAX_SUGGESTED_BY_LEN = 64;
+
+function clampPosition(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+  if (value < 0) return 0;
+  if (value > MAX_POSITION_MS) return MAX_POSITION_MS;
+  return Math.floor(value);
+}
+
+function clampVolume(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+  return Math.max(0, Math.min(1, value));
+}
+
+function sanitizeOptionalString(value: unknown, maxLen: number): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  if (typeof value !== 'string') return null;
+  return value.slice(0, maxLen);
+}
+
+function sanitizeTrackInfo(raw: unknown): TrackInfo | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const id = typeof obj.id === 'string' ? obj.id.trim().slice(0, MAX_ID_LEN) : '';
+  if (!id) return null;
+  const title = typeof obj.title === 'string' ? obj.title.slice(0, MAX_TITLE_LEN) : '';
+  const artist = typeof obj.artist === 'string' ? obj.artist.slice(0, MAX_ARTIST_LEN) : '';
+  const rawDuration = obj.duration;
+  const duration =
+    typeof rawDuration === 'number' && Number.isFinite(rawDuration) && rawDuration >= 0
+      ? Math.min(Math.floor(rawDuration), MAX_DURATION_MS)
+      : 0;
+  const out: TrackInfo = { id, title, artist, duration };
+  const album = sanitizeOptionalString(obj.album, MAX_ALBUM_LEN);
+  if (album !== undefined) out.album = album;
+  const thumbnail = sanitizeOptionalString(obj.thumbnail, MAX_THUMBNAIL_LEN);
+  if (thumbnail !== undefined) out.thumbnail = thumbnail;
+  const suggestedBy = sanitizeOptionalString(obj.suggested_by, MAX_SUGGESTED_BY_LEN);
+  if (suggestedBy !== undefined) out.suggested_by = suggestedBy;
+  return out;
+}
+
+function utf8ByteLength(raw: string | ArrayBuffer): number {
+  return typeof raw === 'string' ? new TextEncoder().encode(raw).byteLength : raw.byteLength;
+}
+
 interface Member {
   user_id: string;
   username: string;
@@ -238,11 +296,17 @@ export class Room {
 
   async webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer) {
     if (!this.room) return;
+    if (utf8ByteLength(raw) > MAX_WS_MESSAGE_BYTES) {
+      return this.err(ws, 'payload_too_large', 'message exceeds size limit');
+    }
     let msg: { type: string; payload?: any };
     try {
       msg = JSON.parse(typeof raw === 'string' ? raw : new TextDecoder().decode(raw));
     } catch {
       return this.err(ws, 'bad_message', 'malformed json');
+    }
+    if (!msg || typeof msg !== 'object' || typeof msg.type !== 'string') {
+      return this.err(ws, 'bad_message', 'missing message type');
     }
 
     const att = (ws.deserializeAttachment() ?? {}) as { user_id: string | null };
@@ -511,6 +575,8 @@ export class Room {
     // Set by the track-changing actions below; drives the buffer window opened
     // after the broadcast.
     let startedTrackId: string | null = null;
+    const outbound: Record<string, unknown> = { ...p };
+    const safePosition = clampPosition(p.position);
 
     switch (p.action) {
       case 'play':
@@ -520,38 +586,75 @@ export class Room {
         r.is_playing = false;
         break;
       case 'seek':
-        if (typeof p.position === 'number') r.position = p.position;
+        if (safePosition === null) return;
+        r.position = safePosition;
+        outbound.position = safePosition;
         break;
-      case 'set_volume':
-        if (typeof p.volume === 'number') r.volume = p.volume;
+      case 'set_volume': {
+        const safeVolume = clampVolume(p.volume);
+        if (safeVolume === null) return;
+        r.volume = safeVolume;
+        outbound.volume = safeVolume;
         break;
+      }
       case 'change_track':
       case 'skip_next':
-      case 'skip_prev':
-        if (p.track_info) r.current_track = p.track_info;
-        r.position = typeof p.position === 'number' ? p.position : 0;
+      case 'skip_prev': {
+        if (p.track_info !== undefined) {
+          const cleanTrack = sanitizeTrackInfo(p.track_info);
+          if (!cleanTrack) return;
+          r.current_track = cleanTrack;
+          outbound.track_info = cleanTrack;
+        }
+        r.position = safePosition ?? 0;
+        outbound.position = r.position;
         startedTrackId = r.current_track?.id ?? null;
         break;
-      case 'queue_add':
-        if (p.track_info) r.queue = [...r.queue, p.track_info];
+      }
+      case 'queue_add': {
+        const cleanTrack = sanitizeTrackInfo(p.track_info);
+        if (!cleanTrack) return;
+        if (r.queue.length >= MAX_QUEUE_LENGTH) return;
+        r.queue = [...r.queue, cleanTrack];
+        outbound.track_info = cleanTrack;
         break;
-      case 'queue_remove':
-        if (p.track_id) r.queue = r.queue.filter((t) => t.id !== p.track_id);
+      }
+      case 'queue_remove': {
+        const cleanId = typeof p.track_id === 'string' ? p.track_id.slice(0, MAX_ID_LEN) : '';
+        if (cleanId) {
+          r.queue = r.queue.filter((t) => t.id !== cleanId);
+          outbound.track_id = cleanId;
+        }
         break;
+      }
       case 'queue_clear':
         r.queue = [];
         break;
       case 'sync_queue':
-        if (Array.isArray(p.queue)) r.queue = p.queue;
+        if (Array.isArray(p.queue)) {
+          const sanitized: TrackInfo[] = [];
+          for (const item of p.queue) {
+            if (sanitized.length >= MAX_QUEUE_LENGTH) break;
+            const clean = sanitizeTrackInfo(item);
+            if (clean) sanitized.push(clean);
+          }
+          r.queue = sanitized;
+          outbound.queue = sanitized;
+        }
         break;
     }
-    if (typeof p.position === 'number') r.position = p.position;
+    if (safePosition !== null) {
+      r.position = safePosition;
+      outbound.position = safePosition;
+    } else if ('position' in outbound) {
+      delete outbound.position;
+    }
     r.last_update = now;
     await this.persist();
 
     // server_time is stamped here so clients can derive their clock offset;
     // without it every guest drifts by however wrong its device clock is.
-    this.broadcast(S2C.SYNC_PLAYBACK, { ...p, server_time: now, from_user_id: fromUserId });
+    this.broadcast(S2C.SYNC_PLAYBACK, { ...outbound, server_time: now, from_user_id: fromUserId });
 
     if (startedTrackId) await this.openBufferWindow(startedTrackId, fromUserId);
   }
@@ -591,14 +694,12 @@ export class Room {
   }
 
   private async suggest(fromUserId: string, track: TrackInfo) {
-    if (!track || typeof track !== 'object') return;
-    const cleanId = typeof (track as any).id === 'string' ? (track as any).id.slice(0, 128) : '';
-    const cleanTitle = typeof (track as any).title === 'string' ? (track as any).title.slice(0, 200) : '';
-    if (!cleanId) return;
-    // Per-user cap to prevent suggestion spam.
-    const userCount = Object.values(this.suggestions).filter(
-      (s) => s.from_user_id === fromUserId,
-    ).length;
+    const cleanTrack = sanitizeTrackInfo(track);
+    if (!cleanTrack) return;
+    // Per-room and per-user caps prevent suggestion spam and DO storage bloat.
+    const allSuggestions = Object.values(this.suggestions);
+    if (allSuggestions.length >= MAX_TOTAL_SUGGESTIONS) return;
+    const userCount = allSuggestions.filter((s) => s.from_user_id === fromUserId).length;
     if (userCount >= 20) return;
     const suggestion_id = crypto.randomUUID();
     const from = this.members[fromUserId];
@@ -606,7 +707,7 @@ export class Room {
       suggestion_id,
       from_user_id: fromUserId,
       from_username: from.username,
-      track_info: { ...track, id: cleanId, title: cleanTitle, suggested_by: from.username },
+      track_info: { ...cleanTrack, suggested_by: from.username.slice(0, MAX_SUGGESTED_BY_LEN) },
     };
     await this.persist();
     const host = this.room!.host_id;
@@ -622,13 +723,21 @@ export class Room {
     if (!s) return;
     delete this.suggestions[id];
     if (approved) {
-      this.room!.queue = [...this.room!.queue, s.track_info];
-      await this.persist();
-      this.broadcast(S2C.SUGGESTION_APPROVED, { suggestion_id: id, track_info: s.track_info });
+      if (this.room!.queue.length < MAX_QUEUE_LENGTH) {
+        this.room!.queue = [...this.room!.queue, s.track_info];
+        await this.persist();
+        this.broadcast(S2C.SUGGESTION_APPROVED, { suggestion_id: id, track_info: s.track_info });
+      } else {
+        await this.persist();
+        for (const ws of this.socketsFor(s.from_user_id)) {
+          this.send(ws, S2C.SUGGESTION_REJECTED, { suggestion_id: id, reason: 'queue_full' });
+        }
+      }
     } else {
       await this.persist();
+      const safeReason = typeof reason === 'string' ? reason.slice(0, 200) : null;
       for (const ws of this.socketsFor(s.from_user_id)) {
-        this.send(ws, S2C.SUGGESTION_REJECTED, { suggestion_id: id, reason });
+        this.send(ws, S2C.SUGGESTION_REJECTED, { suggestion_id: id, reason: safeReason });
       }
     }
   }

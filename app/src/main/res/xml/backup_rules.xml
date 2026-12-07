@@ -23,6 +23,13 @@
     <exclude
         domain="file"
         path="./download" />
+    <!-- Large caches and extracted ML models (current models live in noBackupFilesDir;
+         these also exclude legacy filesDir copies so Auto Backup stays under 25 MB). -->
+    <exclude domain="file" path="coil" />
+    <exclude domain="file" path="apple_catalog" />
+    <exclude domain="file" path="demucs" />
+    <exclude domain="file" path="uvr_mdxnet_9482.onnx" />
+    <exclude domain="file" path="beat_this_u8.onnx" />
     <exclude
         domain="database"
         path="exoplayer_internal.db" />

@@ -10,6 +10,7 @@ import android.net.NetworkCapabilities
 import android.util.Log
 import com.hdemirbassmusic.music.constants.DemucsAutoDownloadKey
 import com.hdemirbassmusic.music.constants.DemucsModelUrlKey
+import com.hdemirbassmusic.music.jam.JamServerUrlValidator
 import com.hdemirbassmusic.music.utils.YTPlayerUtils
 import com.hdemirbassmusic.music.utils.dataStore
 import kotlinx.coroutines.Dispatchers
@@ -48,36 +49,90 @@ object DemucsModel {
 
     private val installLock = Mutex()
 
-    private fun file(context: Context) = File(context.filesDir, "demucs/htdemucs.onnx")
+    private fun file(context: Context): File {
+        val current = File(context.noBackupFilesDir, "demucs/htdemucs.onnx")
+        if (!current.exists()) {
+            val legacy = File(context.filesDir, "demucs/htdemucs.onnx")
+            if (legacy.isFile && legacy.length() > 0L) {
+                current.parentFile?.mkdirs()
+                if (!OnnxModelAssetStore.moveAtomically(legacy, current)) {
+                    return legacy
+                }
+                legacy.parentFile?.takeIf { it.list()?.isEmpty() == true }?.delete()
+            }
+        }
+        return current
+    }
 
     fun isInstalled(context: Context) = file(context).let { it.exists() && it.length() > 0 }
 
     fun sizeBytes(context: Context) = file(context).takeIf { it.exists() }?.length() ?: 0L
 
     fun delete(context: Context) {
-        file(context).delete()
-        File(file(context).path + ".part").delete()
+        val current = File(context.noBackupFilesDir, "demucs/htdemucs.onnx")
+        current.delete()
+        File(current.path + ".part").delete()
+        val legacy = File(context.filesDir, "demucs/htdemucs.onnx")
+        legacy.delete()
+        File(legacy.path + ".part").delete()
     }
 
     internal fun path(context: Context): String = file(context).absolutePath
 
     /**
-     * Downloads [url], resuming a partial file left by an interrupted attempt, checks the default
-     * model's SHA-256, then runs one segment through it before it is kept.
+     * Validates a model download URL: must be a public `https://` endpoint without embedded
+     * credentials or loopback/private IP literals.
      */
-    suspend fun install(context: Context, url: String = DEFAULT_URL): DemucsInstall = installLock.withLock {
+    fun isValidDownloadUrl(url: String): Boolean {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty() || trimmed.length > 2048) return false
+        val uri = runCatching { java.net.URI(trimmed) }.getOrNull() ?: return false
+        if (!uri.scheme.equals("https", ignoreCase = true)) return false
+        if (uri.rawUserInfo != null) return false
+        if (uri.port != -1 && uri.port !in 1..65_535) return false
+        val host = uri.host ?: return false
+        val normalizedHost = host.removePrefix("[").removeSuffix("]").substringBefore('%')
+        return !JamServerUrlValidator.isBlockedHost(normalizedHost, isBracketedIpv6 = host.startsWith("[") && host.endsWith("]"))
+    }
+
+    /**
+     * Downloads [url], resuming a partial file left by an interrupted attempt, checks SHA-256
+     * (pinned for [DEFAULT_URL], or [expectedSha256] when supplied), then runs one segment through
+     * it before it is kept.
+     */
+    suspend fun install(
+        context: Context,
+        url: String = DEFAULT_URL,
+        expectedSha256: String? = null,
+    ): DemucsInstall = installLock.withLock {
         withContext(Dispatchers.IO) {
             if (isInstalled(context)) return@withContext DemucsInstall.OK
-            val target = file(context).also { it.parentFile?.mkdirs() }
+            val trimmedUrl = url.trim()
+            if (!isValidDownloadUrl(trimmedUrl)) {
+                Log.w("hdemirbassmusicDemucs", "Rejected invalid model URL (must be public HTTPS)")
+                return@withContext DemucsInstall.DOWNLOAD_FAILED
+            }
+            val pinnedHash = when {
+                !expectedSha256.isNullOrBlank() -> expectedSha256.trim().lowercase()
+                trimmedUrl == DEFAULT_URL -> DEFAULT_SHA256
+                else -> {
+                    Log.w(
+                        "hdemirbassmusicDemucs",
+                        "Installing custom Demucs model URL without pinned SHA-256 verification",
+                    )
+                    null
+                }
+            }
+            val target = File(context.noBackupFilesDir, "demucs/htdemucs.onnx").also { it.parentFile?.mkdirs() }
             val part = File(target.path + ".part")
             _progress.value = 0f
             try {
-                if (!download(url, part)) return@withContext DemucsInstall.DOWNLOAD_FAILED
-                if (url == DEFAULT_URL && sha256(part) != DEFAULT_SHA256) {
+                if (!download(trimmedUrl, part)) return@withContext DemucsInstall.DOWNLOAD_FAILED
+                if (pinnedHash != null && sha256(part) != pinnedHash) {
                     part.delete()
                     return@withContext DemucsInstall.CORRUPT
                 }
-                if (!part.renameTo(target)) return@withContext DemucsInstall.DOWNLOAD_FAILED
+                if (!OnnxModelAssetStore.moveAtomically(part, target)) return@withContext DemucsInstall.DOWNLOAD_FAILED
                 val compatible = DemucsSeparator(context).use { it.selfCheck() }
                 if (compatible) DemucsInstall.OK else {
                     target.delete()
@@ -89,11 +144,21 @@ object DemucsModel {
         }
     }
 
-    /** False on a network failure; the partial file is kept so the next attempt resumes. */
-    private fun download(url: String, part: File): Boolean = runCatching {
+    /**
+     * False on a network failure; the partial file is kept so the next attempt resumes.
+     * On HTTP 416 (Range Not Satisfiable), deletes the stale partial file and retries once cleanly.
+     */
+    private fun download(url: String, part: File, allowRangeReset: Boolean = true): Boolean = runCatching {
         val have = part.takeIf { it.exists() }?.length() ?: 0L
         val request = Request.Builder().url(url).apply { if (have > 0) header("Range", "bytes=$have-") }.build()
-        YTPlayerUtils.httpClient.newCall(request).execute().use { response ->
+        var resetAndRetry = false
+        val ok = YTPlayerUtils.httpClient.newCall(request).execute().use { response ->
+            if (response.code == 416 && have > 0 && allowRangeReset) {
+                Log.w("hdemirbassmusicDemucs", "HTTP 416 while resuming partial download; resetting .part and retrying")
+                part.delete()
+                resetAndRetry = true
+                return@use false
+            }
             check(response.isSuccessful) { "HTTP ${response.code}" }
             // 206 continues the partial file; a 200 means the server ignored the range, so start over.
             val resumed = response.code == 206
@@ -114,6 +179,7 @@ object DemucsModel {
             }
             total <= 0 || done == total
         }
+        if (resetAndRetry) download(url, part, allowRangeReset = false) else ok
     }.onFailure { Log.w("hdemirbassmusicDemucs", "Model download failed", it) }.getOrDefault(false)
 
     private fun sha256(file: File): String {
@@ -138,7 +204,13 @@ object DemucsModel {
         val prefs = context.dataStore.data.first()
         // [enabled] answers for a switch flipped just now, before its preference write has landed.
         if ((enabled ?: prefs[DemucsAutoDownloadKey]) != true || isInstalled(context) || !onUnmeteredNetwork(context)) return
-        install(context, prefs[DemucsModelUrlKey]?.takeIf { it.isNotBlank() } ?: DEFAULT_URL)
+        val configured = prefs[DemucsModelUrlKey]?.trim()?.takeIf { it.isNotBlank() } ?: DEFAULT_URL
+        // Silent background downloads only fetch the checksum-pinned default checkpoint.
+        if (configured != DEFAULT_URL) {
+            Log.w("hdemirbassmusicDemucs", "Skipping background auto-download for unverified custom model URL")
+            return
+        }
+        install(context, configured)
     }
 
     private fun onUnmeteredNetwork(context: Context): Boolean {

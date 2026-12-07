@@ -1420,6 +1420,8 @@
     <string name="jam_create">Create party</string>
     <string name="jam_code">Party code</string>
     <string name="jam_join">Join party</string>
+    <string name="jam_custom_server_invite_title">Join external party server?</string>
+    <string name="jam_custom_server_invite_message">This invite connects to %1$s for this session only. Your saved party server setting will not be changed.</string>
     <string name="jam_server">Party server</string>
     <string name="jam_connected">Connected</string>
     <string name="jam_reconnecting">Reconnecting…</string>

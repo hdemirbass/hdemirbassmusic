@@ -157,7 +157,12 @@ class JamManager(
     val invite: StateFlow<Invite?> = _invite.asStateFlow()
 
     fun offerInvite(code: String, server: String?) {
-        _invite.value = Invite(normalise(code), server?.takeIf { it.startsWith("http") })
+        val validatedServer = if (server.isNullOrBlank()) {
+            null
+        } else {
+            JamServerUrlValidator.normalizeInviteServer(server) ?: return
+        }
+        _invite.value = Invite(normalise(code), validatedServer)
     }
 
     fun dismissMessage() { _message.value = null }
@@ -166,7 +171,7 @@ class JamManager(
 
     /** Link that opens this party in hdemirbassmusic. */
     fun inviteLink(code: String): String =
-        "hdemirbassmusic://party/$code?server=" + java.net.URLEncoder.encode(serverUrl, "UTF-8")
+        "hdemirbassmusic://party/$code?server=" + java.net.URLEncoder.encode(activeServerUrl ?: serverUrl, "UTF-8")
 
     suspend fun warm() = client.warm(serverUrl)
 
@@ -253,8 +258,15 @@ class JamManager(
         enter(server) { client.create(server, request(name, avatarUrl)) }
     }
 
-    suspend fun join(code: String, name: String, avatarUrl: String? = null) {
-        val server = serverUrl
+    suspend fun join(code: String, name: String, avatarUrl: String? = null, serverOverride: String? = null) {
+        val server = if (serverOverride.isNullOrBlank()) {
+            serverUrl
+        } else {
+            JamServerUrlValidator.normalizeInviteServer(serverOverride) ?: run {
+                _message.value = "Invalid party server URL"
+                return
+            }
+        }
         enter(server) { client.join(server, normalise(code), request(name, avatarUrl)) }
     }
 

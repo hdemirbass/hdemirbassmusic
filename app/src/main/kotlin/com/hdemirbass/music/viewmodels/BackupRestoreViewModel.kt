@@ -9,9 +9,22 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.edit
 import androidx.lifecycle.ViewModel
 import com.hdemirbassmusic.music.MainActivity
 import com.hdemirbassmusic.music.R
+import com.hdemirbassmusic.music.constants.DataSyncIdKey
+import com.hdemirbassmusic.music.constants.DeeplApiKey
+import com.hdemirbassmusic.music.constants.DiscordTokenKey
+import com.hdemirbassmusic.music.constants.InnerTubeCookieKey
+import com.hdemirbassmusic.music.constants.LastFMSessionKey
+import com.hdemirbassmusic.music.constants.ListenBrainzTokenKey
+import com.hdemirbassmusic.music.constants.ListenTogetherSessionTokenKey
+import com.hdemirbassmusic.music.constants.OpenRouterApiKey
+import com.hdemirbassmusic.music.constants.ProxyPasswordKey
+import com.hdemirbassmusic.music.constants.SavedAccountsKey
+import com.hdemirbassmusic.music.constants.VisitorDataKey
 import com.hdemirbassmusic.music.db.InternalDatabase
 import com.hdemirbassmusic.music.db.DatabaseBackup
 import com.hdemirbassmusic.music.db.MusicDatabase
@@ -31,6 +44,7 @@ import com.tencent.mmkv.MMKV
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -65,15 +79,15 @@ class BackupRestoreViewModel(
      */
     private val workScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    fun backup(context: Context, uri: Uri) {
+    fun backup(context: Context, uri: Uri, includeCredentials: Boolean = false) {
         workScope.launch {
             runCatching {
                 val appContext = context.applicationContext
-                Timber.tag(LOG_TAG).i("Backup started: %s", uri)
+                Timber.tag(LOG_TAG).i("Backup started: %s (includeCredentials=%s)", uri, includeCredentials)
 
                 // apply() writes are asynchronous; force a synchronous write per known prefs
                 // file so the XML we zip reflects the values the user just saw.
-                flushSharedPreferences(appContext)
+                flushSharedPreferences(appContext, includeCredentials = includeCredentials)
 
                 val destination = appContext.contentResolver.openOutputStream(uri)
                     ?: error("Could not open backup destination")
@@ -94,8 +108,20 @@ class BackupRestoreViewModel(
 
                         // An absent DataStore file stays absent in the archive; writing an empty
                         // entry would zero out a valid settings file on restore.
+                        // Strip auth tokens/API keys by default so unencrypted backup ZIPs do not leak sessions.
                         val settingsFile = appContext.filesDir / "datastore" / SETTINGS_FILENAME
-                        if (settingsFile.isFile) writeEntry(SETTINGS_FILENAME, settingsFile)
+                        if (settingsFile.isFile) {
+                            if (includeCredentials) {
+                                writeEntry(SETTINGS_FILENAME, settingsFile)
+                            } else {
+                                val sanitized = createSanitizedSettingsSnapshot(appContext, settingsFile)
+                                try {
+                                    writeEntry(SETTINGS_FILENAME, sanitized)
+                                } finally {
+                                    sanitized.delete()
+                                }
+                            }
+                        }
 
                         val snapshot = File.createTempFile("backup-database-", ".db", appContext.cacheDir)
                         try {
@@ -120,22 +146,29 @@ class BackupRestoreViewModel(
                                 ?.forEach { fontFile -> writeEntry("$dirName/${fontFile.name}", fontFile) }
                         }
 
-                        // SharedPreferences (party server, lyrics credentials, local audio
-                        // access, appearance/density) — small XML files, all user data.
+                        // SharedPreferences — exclude device-bound AndroidKeyStore files (unreadable on
+                        // another device) and, by default, plaintext credential XML files.
                         sharedPrefsDir(appContext)
                             .takeIf { it.isDirectory }
-                            ?.listFiles { file -> file.isFile && file.name.endsWith(".xml") }
+                            ?.listFiles { file ->
+                                file.isFile && BackupArchiveEntryPolicy.shouldBackupSharedPrefs(
+                                    file.name,
+                                    includeCredentials = includeCredentials,
+                                )
+                            }
                             ?.forEach { prefsFile -> writeEntry("$SHARED_PREFS_ZIP_DIR/${prefsFile.name}", prefsFile) }
 
-                        // MMKV (EQ profiles, EQ preferences, widget config, auth cache). The
-                        // official backup API copies every instance with its CRC safely.
+                        // MMKV (EQ profiles, EQ preferences, widget config). Exclude auth_seed mirror,
+                        // which caches sensitive tokens and is re-seeded from DataStore on startup.
                         val mmkvStaging = File.createTempFile("backup-mmkv-", "", appContext.cacheDir)
                         try {
                             mmkvStaging.delete()
                             mmkvStaging.mkdirs()
                             val backedUp = MMKV.backupAllToDirectory(mmkvStaging.absolutePath)
                             Timber.tag(LOG_TAG).i("MMKV instances backed up: %d", backedUp)
-                            mmkvStaging.listFiles { file -> file.isFile }
+                            mmkvStaging.listFiles { file ->
+                                file.isFile && BackupArchiveEntryPolicy.shouldIncludeMmkvFile(file.name)
+                            }
                                 ?.forEach { mmkvFile -> writeEntry("$MMKV_ZIP_DIR/${mmkvFile.name}", mmkvFile) }
                         } finally {
                             mmkvStaging.deleteRecursively()
@@ -182,19 +215,40 @@ class BackupRestoreViewModel(
                         ?: error("Could not open backup archive")
                     raw.use { archive ->
                         archive.zipInputStream().use { inputStream ->
+                            var entryCount = 0
+                            var totalBytes = 0L
                             var entry = inputStream.nextEntry
                             while (entry != null) {
+                                entryCount++
+                                check(entryCount <= BackupArchiveEntryPolicy.MAX_ENTRIES) {
+                                    "Backup archive exceeds maximum entry count (${BackupArchiveEntryPolicy.MAX_ENTRIES})"
+                                }
+                                if (entry.isDirectory) {
+                                    inputStream.closeEntry()
+                                    entry = inputStream.nextEntry
+                                    continue
+                                }
                                 Timber.tag(LOG_TAG).d("Found zip entry: %s", entry.name)
                                 if (entry.name == BackupManifest.FILE_NAME) {
-                                    manifestContent = inputStream.readBytes().toString(Charsets.UTF_8)
+                                    check(manifestContent == null) { "Duplicate backup manifest entry" }
+                                    val content = BackupArchiveEntryPolicy.readBoundedUtf8(
+                                        inputStream,
+                                        maxBytes = minOf(
+                                            BackupArchiveEntryPolicy.MAX_MANIFEST_BYTES,
+                                            BackupArchiveEntryPolicy.MAX_TOTAL_UNCOMPRESSED_BYTES - totalBytes,
+                                        ),
+                                    )
+                                    totalBytes += content.toByteArray(Charsets.UTF_8).size
+                                    manifestContent = content
                                 } else {
-                                    stageArchiveEntry(
+                                    totalBytes += stageArchiveEntry(
                                         entryName = entry.name,
                                         inputStream = inputStream,
                                         context = appContext,
                                         databaseFile = databaseFile,
                                         stagedFiles = stagedFiles,
                                         mmkvStagingDir = mmkvStaging,
+                                        remainingTotalBytes = BackupArchiveEntryPolicy.MAX_TOTAL_UNCOMPRESSED_BYTES - totalBytes,
                                     )
                                 }
                                 inputStream.closeEntry()
@@ -281,27 +335,13 @@ class BackupRestoreViewModel(
         }
     }
 
-    /** Verifies every manifest entry against the staged bytes before anything is replaced. */
+    /** Verifies every staged entry against [manifest] and rejects any unmanifested extra file. */
     private fun verifyManifestEntries(
         manifest: BackupManifest,
         stagedFiles: Collection<StagedFileReplacement>,
     ) {
-        manifest.entries.forEach { expected ->
-            val staged = stagedFiles.firstOrNull { it.entryName == expected.name }
-            if (staged == null) {
-                // An entry this app version does not restore (e.g. written by a newer build
-                // with an extra data kind) is skipped; integrity applies to what is restored.
-                Timber.tag(LOG_TAG).w("Manifest entry %s is not restorable by this version; skipping", expected.name)
-                return@forEach
-            }
-            val actual = staged.stagedFile.computeManifestEntry(expected.name)
-            check(actual.sizeBytes == expected.sizeBytes && actual.sha256 == expected.sha256) {
-                "Backup integrity check failed for ${expected.name}: " +
-                    "expected ${expected.sizeBytes} bytes / ${expected.sha256}, " +
-                    "found ${actual.sizeBytes} bytes / ${actual.sha256}"
-            }
-            Timber.tag(LOG_TAG).d("Integrity ok: %s (%d bytes)", expected.name, actual.sizeBytes)
-        }
+        BackupArchiveEntryPolicy.verifyManifestEntries(manifest, stagedFiles)
+        Timber.tag(LOG_TAG).d("Integrity ok for %d staged entries", stagedFiles.size)
     }
 
     private fun stageArchiveEntry(
@@ -311,7 +351,8 @@ class BackupRestoreViewModel(
         databaseFile: File,
         stagedFiles: MutableMap<File, StagedFileReplacement>,
         mmkvStagingDir: File,
-    ) {
+        remainingTotalBytes: Long,
+    ): Long {
         val appContext = context.applicationContext
         val destinationFile = when (entryName) {
             SETTINGS_FILENAME -> appContext.filesDir.resolve("datastore").resolve(SETTINGS_FILENAME)
@@ -320,10 +361,22 @@ class BackupRestoreViewModel(
                 val destination = when {
                     BackupArchiveEntryPolicy.backgroundFileName(entryName) != null ->
                         BackupArchiveEntryPolicy.backgroundDestination(appContext.filesDir, entryName)
-                    entryName.startsWith("$MMKV_ZIP_DIR/") ->
-                        BackupArchiveEntryPolicy.safeFileUnder(mmkvStagingDir, entryName, "$MMKV_ZIP_DIR/")
-                    entryName.startsWith("$SHARED_PREFS_ZIP_DIR/") && entryName.endsWith(".xml") ->
-                        BackupArchiveEntryPolicy.safeFileUnder(sharedPrefsDir(appContext), entryName, "$SHARED_PREFS_ZIP_DIR/")
+                    entryName.startsWith("$MMKV_ZIP_DIR/") -> {
+                        val fileName = entryName.removePrefix("$MMKV_ZIP_DIR/")
+                        if (BackupArchiveEntryPolicy.shouldIncludeMmkvFile(fileName)) {
+                            BackupArchiveEntryPolicy.safeFileUnder(mmkvStagingDir, entryName, "$MMKV_ZIP_DIR/")
+                        } else {
+                            null
+                        }
+                    }
+                    entryName.startsWith("$SHARED_PREFS_ZIP_DIR/") && entryName.endsWith(".xml") -> {
+                        val fileName = entryName.removePrefix("$SHARED_PREFS_ZIP_DIR/")
+                        if (BackupArchiveEntryPolicy.shouldRestoreSharedPrefs(fileName)) {
+                            BackupArchiveEntryPolicy.safeFileUnder(sharedPrefsDir(appContext), entryName, "$SHARED_PREFS_ZIP_DIR/")
+                        } else {
+                            null
+                        }
+                    }
                     entryName.startsWith("$CUSTOM_FONTS_ZIP_DIR/") ->
                         BackupArchiveEntryPolicy.safeFileUnder(appContext.filesDir.resolve(CUSTOM_FONTS_DIR), entryName, "$CUSTOM_FONTS_ZIP_DIR/")
                     entryName.startsWith("$LYRICS_FONTS_ZIP_DIR/") ->
@@ -331,8 +384,8 @@ class BackupRestoreViewModel(
                     else -> null
                 }
                 if (destination == null) {
-                    Timber.tag(LOG_TAG).i("Skipping unexpected entry: %s", entryName)
-                    return
+                    Timber.tag(LOG_TAG).i("Skipping unexpected or excluded entry: %s", entryName)
+                    return 0L
                 }
                 destination
             }
@@ -354,8 +407,42 @@ class BackupRestoreViewModel(
         }
 
         Timber.tag(LOG_TAG).d("Staging archive entry: %s", entryName)
-        replacement.stagedFile.outputStream().buffered().use { outputStream ->
-            inputStream.copyTo(outputStream)
+        return replacement.stagedFile.outputStream().buffered().use { outputStream ->
+            BackupArchiveEntryPolicy.copyBounded(
+                input = inputStream,
+                output = outputStream,
+                maxEntryBytes = BackupArchiveEntryPolicy.MAX_ENTRY_BYTES,
+                remainingTotalBytes = remainingTotalBytes,
+            )
+        }
+    }
+
+    private suspend fun createSanitizedSettingsSnapshot(context: Context, source: File): File {
+        val tempFile = Files.createTempFile(
+            context.cacheDir.toPath(),
+            "backup-settings-",
+            BackupArchiveStagedSettingsValidator.STAGED_SUFFIX,
+        ).toFile()
+        try {
+            source.copyTo(tempFile, overwrite = true)
+            val job = SupervisorJob()
+            val scope = CoroutineScope(job + Dispatchers.IO)
+            try {
+                val copyStore = PreferenceDataStoreFactory.create(
+                    scope = scope,
+                    produceFile = { tempFile },
+                )
+                copyStore.edit { prefs ->
+                    SENSITIVE_SETTINGS_KEYS.forEach { prefs.remove(it) }
+                }
+            } finally {
+                scope.cancel()
+                job.join()
+            }
+            return tempFile
+        } catch (error: Throwable) {
+            tempFile.delete()
+            throw error
         }
     }
 
@@ -377,15 +464,17 @@ class BackupRestoreViewModel(
      * previous XML content. The sentinel boolean is internal bookkeeping; every reader of
      * these files ignores unknown keys.
      */
-    private fun flushSharedPreferences(context: Context) {
-        FLUSHED_PREFS_FILES.forEach { name ->
-            runCatching {
-                val prefs = context.getSharedPreferences(name, Context.MODE_PRIVATE)
-                prefs.edit()
-                    .putBoolean(BACKUP_FLUSH_SENTINEL_KEY, !prefs.getBoolean(BACKUP_FLUSH_SENTINEL_KEY, false))
-                    .commit()
-            }.onFailure { Timber.tag(LOG_TAG).w(it, "Could not flush SharedPreferences: %s", name) }
-        }
+    private fun flushSharedPreferences(context: Context, includeCredentials: Boolean = false) {
+        FLUSHED_PREFS_FILES
+            .filter { includeCredentials || "$it.xml" !in BackupArchiveEntryPolicy.CREDENTIAL_SHARED_PREFS_FILES }
+            .forEach { name ->
+                runCatching {
+                    val prefs = context.getSharedPreferences(name, Context.MODE_PRIVATE)
+                    prefs.edit()
+                        .putBoolean(BACKUP_FLUSH_SENTINEL_KEY, !prefs.getBoolean(BACKUP_FLUSH_SENTINEL_KEY, false))
+                        .commit()
+                }.onFailure { Timber.tag(LOG_TAG).w(it, "Could not flush SharedPreferences: %s", name) }
+            }
     }
 
     /** `SharedPreferences` files live at `<dataDir>/shared_prefs`, next to (not inside) filesDir. */
@@ -591,6 +680,21 @@ class BackupRestoreViewModel(
         /** SharedPreferences files known to hold user data; flushed before a backup zips them. */
         private val FLUSHED_PREFS_FILES = listOf("jam", "lyrics_credentials", "local_audio_access", "vivimusic_settings")
         private const val BACKUP_FLUSH_SENTINEL_KEY = "hdemirbassmusic_backup_flush"
+
+        /** Sensitive session keys stripped from unencrypted DataStore backups by default. */
+        private val SENSITIVE_SETTINGS_KEYS = listOf(
+            InnerTubeCookieKey,
+            VisitorDataKey,
+            DataSyncIdKey,
+            SavedAccountsKey,
+            LastFMSessionKey,
+            DiscordTokenKey,
+            ListenBrainzTokenKey,
+            ListenTogetherSessionTokenKey,
+            ProxyPasswordKey,
+            OpenRouterApiKey,
+            DeeplApiKey,
+        )
     }
 }
 

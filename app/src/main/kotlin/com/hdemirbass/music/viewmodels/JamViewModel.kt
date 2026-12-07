@@ -44,7 +44,8 @@ class JamViewModel(private val manager: JamManager) : ViewModel() {
 
     fun create(name: String, avatarUrl: String?) = viewModelScope.launch { manager.create(name, avatarUrl) }
 
-    fun join(code: String, name: String, avatarUrl: String?) = viewModelScope.launch { manager.join(code, name, avatarUrl) }
+    fun join(code: String, name: String, avatarUrl: String?, serverOverride: String? = null) =
+        viewModelScope.launch { manager.join(code, name, avatarUrl, serverOverride) }
 
     fun leave() = manager.leave()
     fun retryAudio() = manager.retryAudio()

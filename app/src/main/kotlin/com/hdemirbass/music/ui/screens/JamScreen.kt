@@ -67,12 +67,14 @@ import com.hdemirbassmusic.music.ui.component.ScreenPage
 import com.hdemirbassmusic.music.ui.component.SymbolIcon
 import com.hdemirbassmusic.music.ui.component.sf
 import com.hdemirbassmusic.music.ui.component.shapes.ContinuousRoundedRectangle
+import com.hdemirbassmusic.music.ui.ios.compat.AlertDialog
 import com.hdemirbassmusic.music.ui.ios.compat.Button
 import com.hdemirbassmusic.music.ui.ios.compat.CircularProgressIndicator
 import com.hdemirbassmusic.music.ui.ios.compat.HorizontalDivider
 import com.hdemirbassmusic.music.ui.ios.compat.OutlinedButton
 import com.hdemirbassmusic.music.ui.ios.compat.Switch
 import com.hdemirbassmusic.music.ui.ios.compat.Text
+import com.hdemirbassmusic.music.ui.ios.compat.TextButton
 import com.hdemirbassmusic.music.ui.ios.foundation.IosMetrics
 import com.hdemirbassmusic.music.ui.ios.foundation.IosTheme
 import com.hdemirbassmusic.music.ui.ios.foundation.iosRowPress
@@ -101,11 +103,45 @@ fun JamScreen(navController: NavController, asTab: Boolean = false) {
 
     // Wake a sleeping server while the user types a name, and take a party link opened from outside.
     val pendingInvite by viewModel.invite.collectAsStateWithLifecycle()
+    var inviteToConfirm by remember { mutableStateOf<JamManager.Invite?>(null) }
     LaunchedEffect(Unit) { viewModel.warm() }
     LaunchedEffect(pendingInvite) {
         val link = viewModel.consumeInvite() ?: return@LaunchedEffect
-        link.server?.let { viewModel.serverUrl = it }
-        if (viewModel.session.value == null) viewModel.join(link.code, viewModel.displayName, avatarUrl)
+        if (viewModel.session.value != null) return@LaunchedEffect
+        val configuredServer = viewModel.serverUrl.trim().trimEnd('/')
+        val inviteServer = link.server?.trim()?.trimEnd('/')
+        if (inviteServer != null && !inviteServer.equals(configuredServer, ignoreCase = true)) {
+            // Never overwrite persisted serverUrl from an external deep link; ask first and scope to this session.
+            inviteToConfirm = link
+        } else {
+            viewModel.join(link.code, viewModel.displayName, avatarUrl)
+        }
+    }
+
+    inviteToConfirm?.let { pending ->
+        val targetServer = pending.server.orEmpty()
+        AlertDialog(
+            onDismissRequest = { inviteToConfirm = null },
+            title = { Text(stringResource(R.string.jam_custom_server_invite_title)) },
+            text = { Text(stringResource(R.string.jam_custom_server_invite_message, targetServer)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        inviteToConfirm = null
+                        if (viewModel.session.value == null) {
+                            viewModel.join(pending.code, viewModel.displayName, avatarUrl, serverOverride = targetServer)
+                        }
+                    },
+                ) {
+                    Text(stringResource(R.string.jam_join))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { inviteToConfirm = null }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
     }
 
     ScreenPage(

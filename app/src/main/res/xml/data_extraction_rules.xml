@@ -20,6 +20,11 @@
         <exclude
             domain="file"
             path="./download" />
+        <exclude domain="file" path="coil" />
+        <exclude domain="file" path="apple_catalog" />
+        <exclude domain="file" path="demucs" />
+        <exclude domain="file" path="uvr_mdxnet_9482.onnx" />
+        <exclude domain="file" path="beat_this_u8.onnx" />
         <exclude
             domain="database"
             path="exoplayer_internal.db" />
@@ -38,6 +43,11 @@
         <exclude
             domain="file"
             path="./download" />
+        <exclude domain="file" path="coil" />
+        <exclude domain="file" path="apple_catalog" />
+        <exclude domain="file" path="demucs" />
+        <exclude domain="file" path="uvr_mdxnet_9482.onnx" />
+        <exclude domain="file" path="beat_this_u8.onnx" />
         <exclude
             domain="database"
             path="exoplayer_internal.db" />

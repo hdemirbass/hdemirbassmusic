@@ -29,3 +29,5 @@ ROOM_TTL_HOURS = "6"
 MAX_EXTENSIONS = "2"
 # Cap per room. Protects the free tier and stops one room degrading the rest.
 MAX_MEMBERS = "20"
+# Keep the browser test harness disabled in production; override to "true" locally when debugging.
+ENABLE_TEST_CLIENT = "false"

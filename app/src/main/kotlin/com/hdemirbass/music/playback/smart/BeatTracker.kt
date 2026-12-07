@@ -1,4 +1,4 @@
-﻿/*
+/*
  * Ported from Orchard (https://github.com/SFG5453/Orchard).
  *
  * Copyright (C) 2026 SFG545 (original Orchard implementation)
@@ -26,7 +26,6 @@ import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import android.content.Context
 import android.util.Log
-import java.io.File
 import java.nio.FloatBuffer
 import kotlin.math.abs
 import kotlin.math.exp
@@ -57,13 +56,13 @@ class BeatTracker(private val context: Context) {
         synchronized(lock) {
             session?.let { return it }
             return runCatching {
-                File(context.filesDir, STALE_MODEL_ASSET).delete()
-                val file = File(context.filesDir, MODEL_ASSET)
-                if (!file.exists() || file.length() == 0L) {
-                    context.assets.open(MODEL_ASSET).use { input ->
-                        file.outputStream().use { output -> input.copyTo(output) }
-                    }
-                }
+                val file = OnnxModelAssetStore.ensureBundledAsset(
+                    context = context,
+                    assetName = MODEL_ASSET,
+                    expectedSizeBytes = MODEL_SIZE_BYTES,
+                    expectedSha256 = MODEL_SHA256,
+                    staleAssetNames = listOf(STALE_MODEL_ASSET),
+                )
                 val options = OrtSession.SessionOptions().apply {
                     setIntraOpNumThreads(INFERENCE_THREADS)
                     setInterOpNumThreads(1)
@@ -207,6 +206,8 @@ class BeatTracker(private val context: Context) {
         // original failed createSession with ORT_NOT_IMPLEMENTED and DJ ran gridless.
         // Renamed so the stale copy session() cached in filesDir is not reused.
         private const val MODEL_ASSET = "beat_this_u8.onnx"
+        private const val MODEL_SIZE_BYTES = 4_533_252L
+        private const val MODEL_SHA256 = "fe7bbf705a5a137b164e1c693822bb8812b1ae9b9da6808de80f10293be582fe"
         private const val STALE_MODEL_ASSET = "beat_this_int8.onnx"
         private const val INFERENCE_THREADS = 1
 
