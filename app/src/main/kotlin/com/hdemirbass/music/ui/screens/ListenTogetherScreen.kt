@@ -702,7 +702,7 @@ private fun RoomStatusCard(
                     label = stringResource(R.string.copy_link),
                     onClick = {
                         // Share an app deep link for this room code.
-                        copy("Listen Together Link", "vivimusic://listen?code=$roomCode")
+                        copy("Listen Together Link", "hdemirbassmusic://listen?code=$roomCode")
                     }
                 )
             }

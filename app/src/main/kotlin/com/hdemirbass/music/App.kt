@@ -76,6 +76,17 @@ class App : Application(), SingletonImageLoader.Factory {
 
     override fun onCreate() {
         super.onCreate()
+        // The recovery activity runs in its own process. Return before starting Koin or
+        // SpotifyAuth so we never reopen the database, preferences, native caches, or playback
+        // integrations that may have crashed.
+        val processName = if (Build.VERSION.SDK_INT >= 28) {
+            Application.getProcessName()
+        } else {
+            (getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager)
+                .runningAppProcesses?.firstOrNull { it.pid == android.os.Process.myPid() }?.processName
+        }
+        if (processName == "$packageName:crash") return
+
         startKoin {
             androidContext(this@App)
             modules(appModules)
@@ -84,15 +95,6 @@ class App : Application(), SingletonImageLoader.Factory {
         applicationScope = appKoin.get()
         networkRepository = ValueProvider { appKoin.get() }
         com.music.spotify.SpotifyAuth.initialize(this)
-        // The recovery activity runs in its own process. Do not reopen the database,
-        // preferences, native caches or playback integrations that may have crashed.
-        val processName = if (Build.VERSION.SDK_INT >= 28) {
-            Application.getProcessName()
-        } else {
-            (getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager)
-                .runningAppProcesses?.firstOrNull { it.pid == android.os.Process.myPid() }?.processName
-        }
-        if (processName == "$packageName:crash") return
         com.hdemirbassmusic.music.canvas.AppleMusicCatalog.cacheDir = filesDir.resolve("apple_catalog")
         com.hdemirbassmusic.music.core.UpdateNotificationHelper.cancelUpdateNotification(this)
         // Eclipse addons identify clients by UA; they require "hdemirbassmusic/<app-version>".
@@ -149,10 +151,18 @@ class App : Application(), SingletonImageLoader.Factory {
             Timber.plant(DebugLogs.tree(this))
         }
 
-        // Load the coil cache size on a background thread so the first image
-        // render never blocks on a DataStore read.
+        // Seed Coil's disk-cache cap synchronously from MMKV so the first ImageLoader build
+        // honors the user's configured limit (including 0 = disabled) without racing DataStore.
+        val startupCache = MMKV.mmkvWithID(STARTUP_CACHE_ID)
+        cachedCoilCacheSize = if (startupCache.containsKey(MaxImageCacheSizeKey.name)) {
+            startupCache.decodeInt(MaxImageCacheSizeKey.name, DEFAULT_COIL_CACHE_MB)
+        } else {
+            null
+        }
         applicationScope.launch(Dispatchers.IO) {
-            cachedCoilCacheSize = dataStore.data.map { it[MaxImageCacheSizeKey] ?: 512 }.first()
+            val size = dataStore.data.map { it[MaxImageCacheSizeKey] ?: DEFAULT_COIL_CACHE_MB }.first()
+            cachedCoilCacheSize = size
+            startupCache.encode(MaxImageCacheSizeKey.name, size)
         }
 
         applicationScope.launch(Dispatchers.IO) {
@@ -261,7 +271,7 @@ class App : Application(), SingletonImageLoader.Factory {
         }
 
         YouTube.useLoginForBrowse = settings[UseLoginForBrowse] ?: true
-        YouTube.ipVersion = settings[IpVersionKey]?.toEnum(defaultValue = IpVersion.IPV4) ?: IpVersion.IPV4
+        YouTube.ipVersion = settings[IpVersionKey]?.toEnum(defaultValue = IpVersion.AUTO) ?: IpVersion.AUTO
 
         val channel = NotificationChannel(
             "updates",
@@ -367,6 +377,16 @@ class App : Application(), SingletonImageLoader.Factory {
 
         applicationScope.launch(Dispatchers.IO) {
             dataStore.data
+                .map { it[MaxImageCacheSizeKey] ?: DEFAULT_COIL_CACHE_MB }
+                .distinctUntilChanged()
+                .collect { size ->
+                    cachedCoilCacheSize = size
+                    MMKV.mmkvWithID(STARTUP_CACHE_ID).encode(MaxImageCacheSizeKey.name, size)
+                }
+        }
+
+        applicationScope.launch(Dispatchers.IO) {
+            dataStore.data
                 .map { (it[AppleArtworkKey] ?: true) && it[DataSaverEnabledKey] != true }
                 .distinctUntilChanged()
                 .collect { com.hdemirbassmusic.music.utils.AppleArt.enabled = it }
@@ -437,6 +457,8 @@ class App : Application(), SingletonImageLoader.Factory {
     companion object {
         /** MMKV file backing [authSeed]. Cache only — DataStore owns these values. */
         private const val AUTH_CACHE_ID = "auth_seed"
+        private const val STARTUP_CACHE_ID = "startup_cache"
+        private const val DEFAULT_COIL_CACHE_MB = 512
 
         suspend fun forgetAccount(context: Context) {
             Timber.d("forgetAccount: Starting logout process")

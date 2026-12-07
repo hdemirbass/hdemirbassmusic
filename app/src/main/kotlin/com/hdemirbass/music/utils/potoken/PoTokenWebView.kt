@@ -282,16 +282,15 @@ class PoTokenWebView private constructor(
                     "x-user-agent" to "grpc-web-javascript/0.1",
                 ).toHeaders())
                 .url(url)
-            val response = withContext(Dispatchers.IO) {
-                httpClient.newCall(requestBuilder.build()).execute()
+            val (httpCode, body) = withContext(Dispatchers.IO) {
+                httpClientForCurrentProxy().newCall(requestBuilder.build()).execute().use { response ->
+                    val code = response.code
+                    code to if (code == 200) response.body.string() else null
+                }
             }
-            val httpCode = response.code
-            if (httpCode != 200) {
+            if (httpCode != 200 || body == null) {
                 onInitializationErrorCloseAndCancel(PoTokenException("Invalid response code: $httpCode"))
             } else {
-                val body = withContext(Dispatchers.IO) {
-                    response.body.string()
-                }
                 handleResponseBody(body)
             }
         }
@@ -325,9 +324,48 @@ class PoTokenWebView private constructor(
                 "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.3"
         private const val JS_INTERFACE = "PoTokenWebView"
 
-        private val httpClient = OkHttpClient.Builder()
-            .proxy(YouTube.proxy.toJavaProxy())
-            .build()
+        private val baseHttpClient: OkHttpClient by lazy { OkHttpClient() }
+        private val httpClientLock = Any()
+        @Volatile private var cachedProxy: com.music.innertube.InnertubeProxySettings? = null
+        @Volatile private var cachedProxyAuth: String? = null
+        @Volatile private var cachedHttpClient: OkHttpClient? = null
+
+        private fun httpClientForCurrentProxy(): OkHttpClient {
+            val proxy = YouTube.proxy
+            val proxyAuth = YouTube.proxyAuth
+            val existing = cachedHttpClient
+            if (existing != null && cachedProxy == proxy && cachedProxyAuth == proxyAuth) {
+                return existing
+            }
+            return synchronized(httpClientLock) {
+                val again = cachedHttpClient
+                if (again != null && cachedProxy == proxy && cachedProxyAuth == proxyAuth) {
+                    again
+                } else {
+                    baseHttpClient.newBuilder()
+                        .proxy(proxy.toJavaProxy())
+                        .apply {
+                            if (!proxyAuth.isNullOrEmpty()) {
+                                proxyAuthenticator { _, response ->
+                                    if (response.request.header("Proxy-Authorization") != null) {
+                                        null
+                                    } else {
+                                        response.request.newBuilder()
+                                            .header("Proxy-Authorization", proxyAuth)
+                                            .build()
+                                    }
+                                }
+                            }
+                        }
+                        .build()
+                        .also {
+                            cachedProxy = proxy
+                            cachedProxyAuth = proxyAuth
+                            cachedHttpClient = it
+                        }
+                }
+            }
+        }
 
         suspend fun getNewPoTokenGenerator(context: Context): PoTokenWebView {
             return withContext(Dispatchers.Main) {

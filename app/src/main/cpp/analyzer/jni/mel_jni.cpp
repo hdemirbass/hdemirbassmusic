@@ -1,4 +1,4 @@
-﻿/*
+/*
  * Ported from Orchard (https://github.com/SFG5453/Orchard).
  *
  * Copyright (C) 2026 SFG545 (original Orchard implementation)
@@ -32,6 +32,7 @@
 
 #include "analyzer/mel_spectrogram.h"
 #include "analyzer/resampler.h"
+#include "jni_guard.h"
 
 extern "C" {
 
@@ -45,24 +46,16 @@ Java_com_hdemirbassmusic_music_playback_smart_MelSpectrogram_nativeResample(
     jfloatArray samples,
     jdouble input_rate,
     jdouble output_rate) {
-  const jsize count = env->GetArrayLength(samples);
-  std::vector<float> input(static_cast<size_t>(count));
-  if (count > 0) {
-    env->GetFloatArrayRegion(samples, 0, count, input.data());
-  }
+  return hdemirbassmusic::smart::jni::RunGuarded(env, [&]() -> jfloatArray {
+    std::vector<float> input;
+    if (!hdemirbassmusic::smart::jni::ReadFloatArray(env, samples, "samples must not be null", input)) {
+      return nullptr;
+    }
 
-  const std::vector<float> resampled =
-      hdemirbassmusic::smart::Resample(input, input_rate, output_rate);
-
-  const jsize produced = static_cast<jsize>(resampled.size());
-  jfloatArray result = env->NewFloatArray(produced);
-  if (result == nullptr) {
-    return nullptr;
-  }
-  if (produced > 0) {
-    env->SetFloatArrayRegion(result, 0, produced, resampled.data());
-  }
-  return result;
+    const std::vector<float> resampled =
+        hdemirbassmusic::smart::Resample(input, input_rate, output_rate);
+    return hdemirbassmusic::smart::jni::ToJavaFloatArray(env, resampled);
+  });
 }
 
 // Returns the flattened [frames][kBeatSpectrogramMels] spectrogram, or an
@@ -75,24 +68,16 @@ Java_com_hdemirbassmusic_music_playback_smart_MelSpectrogram_nativeCompute(
     jclass /* clazz */,
     jfloatArray samples,
     jdouble sample_rate) {
-  const jsize count = env->GetArrayLength(samples);
-  std::vector<float> input(static_cast<size_t>(count));
-  if (count > 0) {
-    env->GetFloatArrayRegion(samples, 0, count, input.data());
-  }
+  return hdemirbassmusic::smart::jni::RunGuarded(env, [&]() -> jfloatArray {
+    std::vector<float> input;
+    if (!hdemirbassmusic::smart::jni::ReadFloatArray(env, samples, "samples must not be null", input)) {
+      return nullptr;
+    }
 
-  const hdemirbassmusic::smart::BeatSpectrogram spectrogram =
-      hdemirbassmusic::smart::ComputeBeatSpectrogram(input, sample_rate);
-
-  const jsize produced = static_cast<jsize>(spectrogram.values.size());
-  jfloatArray result = env->NewFloatArray(produced);
-  if (result == nullptr) {
-    return nullptr;  // OOM; the exception is already pending.
-  }
-  if (produced > 0) {
-    env->SetFloatArrayRegion(result, 0, produced, spectrogram.values.data());
-  }
-  return result;
+    const hdemirbassmusic::smart::BeatSpectrogram spectrogram =
+        hdemirbassmusic::smart::ComputeBeatSpectrogram(input, sample_rate);
+    return hdemirbassmusic::smart::jni::ToJavaFloatArray(env, spectrogram.values);
+  });
 }
 
 // The mel band count is part of the model contract rather than a choice, so

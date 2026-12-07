@@ -142,14 +142,15 @@ open class KizzyRPC(
             userAgent: String = "Discord-Android/314013;RNA",
             superPropertiesBase64: String? = null
         ): Result<UserInfo> = runCatching {
-            val client = HttpClient()
-            val response = client.get("https://discord.com/api/v9/users/@me") {
-                header("Authorization", token)
-                header("User-Agent", userAgent)
-                if (superPropertiesBase64 != null) {
-                    header("X-Super-Properties", superPropertiesBase64)
-                }
-            }.bodyAsText()
+            val response = HttpClient().use { client ->
+                client.get("https://discord.com/api/v9/users/@me") {
+                    header("Authorization", token)
+                    header("User-Agent", userAgent)
+                    if (superPropertiesBase64 != null) {
+                        header("X-Super-Properties", superPropertiesBase64)
+                    }
+                }.bodyAsText()
+            }
             val json = JSONObject(response)
             val id = json.getString("id")
             val username = json.getString("username")
@@ -160,7 +161,6 @@ open class KizzyRPC(
             } else {
                 null
             }
-            client.close()
 
             UserInfo(id, username, name, avatar)
         }

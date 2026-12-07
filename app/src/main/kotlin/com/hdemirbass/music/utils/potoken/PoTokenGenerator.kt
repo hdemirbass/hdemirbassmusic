@@ -8,6 +8,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 
 class PoTokenGenerator {
@@ -35,7 +36,11 @@ class PoTokenGenerator {
             return null
         }
         return try {
-            runBlocking { getWebClientPoTokenSuspend(videoId, sessionId) }
+            runBlocking(Dispatchers.IO) {
+                withTimeoutOrNull(15_000L) {
+                    getWebClientPoTokenSuspend(videoId, sessionId)
+                }
+            }
         } catch (e: Exception) {
             Timber.tag(TAG).e(e, "poToken generation exception: ${e.javaClass.simpleName}: ${e.message}")
             when (e) {

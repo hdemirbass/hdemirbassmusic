@@ -1,4 +1,4 @@
-﻿/*
+/*
  * Ported from Orchard (https://github.com/SFG5453/Orchard).
  *
  * Copyright (C) 2026 SFG545 (original Orchard implementation)
@@ -34,11 +34,13 @@
 
 #include <jni.h>
 
+#include <cstdio>
 #include <string>
 #include <vector>
 
 #include "analyzer/audio_analysis.h"
 #include "analyzer/resampler.h"
+#include "jni_guard.h"
 
 namespace {
 
@@ -124,55 +126,61 @@ Java_com_hdemirbassmusic_music_playback_smart_TrackFeatures_nativeAnalyze(
     jfloatArray samples,
     jdouble sample_rate,
     jdouble duration) {
-  const jsize count = env->GetArrayLength(samples);
-  std::vector<float> input(static_cast<size_t>(count));
-  if (count > 0) {
-    env->GetFloatArrayRegion(samples, 0, count, input.data());
-  }
+  return hdemirbassmusic::smart::jni::RunGuarded(env, [&]() -> jstring {
+    std::vector<float> input;
+    if (!hdemirbassmusic::smart::jni::ReadFloatArray(env, samples, "samples must not be null", input)) {
+      return nullptr;
+    }
 
-  const hdemirbassmusic::smart::AnalysisResult result =
-      hdemirbassmusic::smart::AnalyzeAudio(input, sample_rate, duration);
+    const hdemirbassmusic::smart::AnalysisResult result =
+        hdemirbassmusic::smart::AnalyzeAudio(input, sample_rate, duration);
 
-  std::string json;
-  // A whole-track energy curve dominates the output; reserving up front keeps
-  // this from repeatedly reallocating a string that reaches tens of kilobytes.
-  json.reserve(8192 + result.energy_curve.size() * 24);
+    std::string json;
+    // A whole-track energy curve dominates the output; reserving up front keeps
+    // this from repeatedly reallocating a string that reaches tens of kilobytes.
+    json.reserve(8192 + result.energy_curve.size() * 24);
 
-  json += '{';
-  AppendField(json, "duration", result.duration, true);
-  AppendField(json, "bpm", result.bpm);
-  AppendField(json, "beatInterval", result.beat_interval);
-  AppendField(json, "firstBeat", result.first_beat);
-  AppendField(json, "beatConfidence", result.beat_confidence);
-  AppendField(json, "keyConfidence", result.key_confidence);
-  AppendField(json, "audibleStartTime", result.audible_start_time);
-  AppendField(json, "pickupTime", result.pickup_time);
-  AppendField(json, "introEndTime", result.intro_end_time);
-  AppendField(json, "outroStartTime", result.outro_start_time);
-  AppendField(json, "contentEndTime", result.content_end_time);
-  AppendField(json, "mixInTime", result.mix_in_time);
-  AppendField(json, "mixOutTime", result.mix_out_time);
-  AppendField(json, "vocalProbability", result.vocal_probability);
+    json += '{';
+    AppendField(json, "duration", result.duration, true);
+    AppendField(json, "bpm", result.bpm);
+    AppendField(json, "beatInterval", result.beat_interval);
+    AppendField(json, "firstBeat", result.first_beat);
+    AppendField(json, "beatConfidence", result.beat_confidence);
+    AppendField(json, "keyConfidence", result.key_confidence);
+    AppendField(json, "audibleStartTime", result.audible_start_time);
+    AppendField(json, "pickupTime", result.pickup_time);
+    AppendField(json, "introEndTime", result.intro_end_time);
+    AppendField(json, "outroStartTime", result.outro_start_time);
+    AppendField(json, "contentEndTime", result.content_end_time);
+    AppendField(json, "mixInTime", result.mix_in_time);
+    AppendField(json, "mixOutTime", result.mix_out_time);
+    AppendField(json, "vocalProbability", result.vocal_probability);
 
-  json += ",\"key\":";
-  AppendString(json, result.key);
-  json += ",\"downbeats\":";
-  AppendDoubles(json, result.downbeats);
-  json += ",\"phraseBoundaries\":";
-  AppendDoubles(json, result.phrase_boundaries);
-  json += ",\"vocalActivityMask\":";
-  AppendDoubles(json, result.vocal_activity_mask);
-  json += ",\"energyCurve\":";
-  AppendEnergyCurve(json, result.energy_curve);
-  json += ",\"lowEnergyCurve\":";
-  AppendEnergyCurve(json, result.low_energy_curve);
-  json += ",\"mixInCandidates\":";
-  AppendCuePoints(json, result.mix_in_candidates);
-  json += ",\"mixOutCandidates\":";
-  AppendCuePoints(json, result.mix_out_candidates);
-  json += '}';
+    json += ",\"key\":";
+    AppendString(json, result.key);
+    json += ",\"downbeats\":";
+    AppendDoubles(json, result.downbeats);
+    json += ",\"phraseBoundaries\":";
+    AppendDoubles(json, result.phrase_boundaries);
+    json += ",\"vocalActivityMask\":";
+    AppendDoubles(json, result.vocal_activity_mask);
+    json += ",\"energyCurve\":";
+    AppendEnergyCurve(json, result.energy_curve);
+    json += ",\"lowEnergyCurve\":";
+    AppendEnergyCurve(json, result.low_energy_curve);
+    json += ",\"mixInCandidates\":";
+    AppendCuePoints(json, result.mix_in_candidates);
+    json += ",\"mixOutCandidates\":";
+    AppendCuePoints(json, result.mix_out_candidates);
+    json += '}';
 
-  return env->NewStringUTF(json.c_str());
+    if (json.size() > static_cast<size_t>(std::numeric_limits<jsize>::max())) {
+      hdemirbassmusic::smart::jni::ThrowJavaException(
+          env, "java/lang/OutOfMemoryError", "Analysis JSON exceeds Java string size limit");
+      return nullptr;
+    }
+    return env->NewStringUTF(json.c_str());
+  });
 }
 
 JNIEXPORT jdouble JNICALL
@@ -193,24 +201,16 @@ Java_com_hdemirbassmusic_music_playback_smart_TrackFeatures_nativeResample(
     jfloatArray samples,
     jdouble input_rate,
     jdouble output_rate) {
-  const jsize count = env->GetArrayLength(samples);
-  std::vector<float> input(static_cast<size_t>(count));
-  if (count > 0) {
-    env->GetFloatArrayRegion(samples, 0, count, input.data());
-  }
+  return hdemirbassmusic::smart::jni::RunGuarded(env, [&]() -> jfloatArray {
+    std::vector<float> input;
+    if (!hdemirbassmusic::smart::jni::ReadFloatArray(env, samples, "samples must not be null", input)) {
+      return nullptr;
+    }
 
-  const std::vector<float> resampled =
-      hdemirbassmusic::smart::Resample(input, input_rate, output_rate);
-
-  const jsize produced = static_cast<jsize>(resampled.size());
-  jfloatArray result = env->NewFloatArray(produced);
-  if (result == nullptr) {
-    return nullptr;  // OOM; the exception is already pending.
-  }
-  if (produced > 0) {
-    env->SetFloatArrayRegion(result, 0, produced, resampled.data());
-  }
-  return result;
+    const std::vector<float> resampled =
+        hdemirbassmusic::smart::Resample(input, input_rate, output_rate);
+    return hdemirbassmusic::smart::jni::ToJavaFloatArray(env, resampled);
+  });
 }
 
 }  // extern "C"

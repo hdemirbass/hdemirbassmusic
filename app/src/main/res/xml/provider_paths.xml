@@ -1,12 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
-    <external-path
-        name="external_files"
-        path="." />
+    <!-- Downloaded updater APKs (Download/hdemirbassmusic_updates under app-private external filesDir). -->
+    <external-files-path
+        name="apk_updates"
+        path="Download/hdemirbassmusic_updates/" />
+    <!-- App-private cache for crash logs, debug logs, cropped playlist covers, lyrics cards, and shared presets. -->
     <cache-path
         name="cache"
-        path="." />
-    <external-cache-path
-        name="external_cache"
         path="." />
 </paths>

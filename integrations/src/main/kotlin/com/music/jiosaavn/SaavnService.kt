@@ -232,11 +232,8 @@ object SaavnService {
         return result.onFailure { Log.w(TAG, "Saavn getDetails error: ${it.message}") }.getOrNull()
     }
 
-    /** Reads the stream size with a HEAD request, or returns null when unavailable. */
-    suspend fun getContentLength(url: String): Long? = runCatching {
-        Log.d(TAG, "getContentLength: url=$url")
-        // Use short timeouts so this metadata request does not delay playback.
-        val headClient = HttpClient(OkHttp) {
+    private val headClient by lazy {
+        HttpClient(OkHttp) {
             install(HttpTimeout) {
                 requestTimeoutMillis = 3_000
                 connectTimeoutMillis = 2_000
@@ -245,18 +242,22 @@ object SaavnService {
             expectSuccess = false
             followRedirects = true
         }
-        headClient.use { c ->
-            val response = c.head(url)
-            Log.d(TAG, "getContentLength: HTTP status=${response.status}")
-            if (response.status == HttpStatusCode.OK ||
-                response.status == HttpStatusCode.PartialContent
-            ) {
-                val len = response.headers[HttpHeaders.ContentLength]?.toLongOrNull()
-                Log.d(TAG, "getContentLength: resolved length=$len")
-                len
-            } else {
-                null
-            }
+    }
+
+    /** Reads the stream size with a HEAD request, or returns null when unavailable. */
+    suspend fun getContentLength(url: String): Long? = runCatching {
+        Log.d(TAG, "getContentLength: url=$url")
+        // Reuse shared short-timeout client so metadata probes do not allocate a fresh pool per call.
+        val response = headClient.head(url)
+        Log.d(TAG, "getContentLength: HTTP status=${response.status}")
+        if (response.status == HttpStatusCode.OK ||
+            response.status == HttpStatusCode.PartialContent
+        ) {
+            val len = response.headers[HttpHeaders.ContentLength]?.toLongOrNull()
+            Log.d(TAG, "getContentLength: resolved length=$len")
+            len
+        } else {
+            null
         }
     }.onFailure {
         Log.e(TAG, "getContentLength failed for url=$url", it)

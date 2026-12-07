@@ -6,15 +6,18 @@ import com.dokar.quickjs.binding.AsyncFunctionBinding
 import com.dokar.quickjs.binding.FunctionBinding
 import com.dokar.quickjs.binding.define
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.Dns
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -22,8 +25,11 @@ import okhttp3.Response
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.net.URI
+import java.net.UnknownHostException
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -31,8 +37,31 @@ internal object QuickJsExecutor {
     private const val TAG = "SpineDebug"
     private const val MAX_MODULES = 12
     private const val ENGINES_PER_MODULE = 3
+    private const val MAX_TIMER_DELAY_MS = 60_000L
+    private val nextTimerId = AtomicInteger(1)
+    private val pendingTimers = ConcurrentHashMap<Int, CompletableDeferred<Unit>>()
+
+    private val publicOnlyDns = Dns { hostname ->
+        val resolved = Dns.SYSTEM.lookup(hostname)
+        val blocked = resolved.firstOrNull { SpineUrlGuard.isNonPublicAddress(it) }
+        if (blocked != null) {
+            throw UnknownHostException("Blocked DNS resolution to non-public address for $hostname")
+        }
+        resolved
+    }
+
     private val httpClient by lazy {
         OkHttpClient.Builder()
+            .dns(publicOnlyDns)
+            .addNetworkInterceptor { chain ->
+                val url = chain.request().url.toString()
+                try {
+                    SpineUrlGuard.requirePublicHttpUrl(url)
+                } catch (e: IllegalArgumentException) {
+                    throw IOException(e.message, e)
+                }
+                chain.proceed(chain.request())
+            }
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .callTimeout(20, TimeUnit.SECONDS)
@@ -276,16 +305,35 @@ internal object QuickJsExecutor {
                     return respObj.toString()
                 }
             })
-            asyncFunction("setTimeout", object : AsyncFunctionBinding<String> {
-                override suspend fun invoke(args: Array<Any?>): String {
-                    val ms = args.getOrNull(1)?.toString()?.toLongOrNull() ?: 0L
-                    kotlinx.coroutines.delay(ms)
-                    return "0"
+            function("allocTimer", object : FunctionBinding<Int> {
+                override fun invoke(args: Array<Any?>): Int {
+                    val id = nextTimerId.getAndIncrement()
+                    pendingTimers[id] = CompletableDeferred()
+                    return id
                 }
             })
-            asyncFunction("clearTimeout", object : AsyncFunctionBinding<String> {
-                override suspend fun invoke(args: Array<Any?>): String {
-                    return "ok"
+            asyncFunction("waitTimer", object : AsyncFunctionBinding<Boolean> {
+                override suspend fun invoke(args: Array<Any?>): Boolean {
+                    val id = args.getOrNull(0)?.toString()?.toDoubleOrNull()?.toInt() ?: return false
+                    val rawMs = args.getOrNull(1)?.toString()?.toDoubleOrNull()?.toLong() ?: 0L
+                    val ms = rawMs.coerceIn(0L, MAX_TIMER_DELAY_MS)
+                    val signal = pendingTimers[id] ?: return false
+                    return try {
+                        if (ms == 0L) {
+                            !signal.isCompleted
+                        } else {
+                            // Returns null when the full delay elapsed without clearTimeout cancelling it.
+                            withTimeoutOrNull(ms) { signal.await() } == null && !signal.isCompleted
+                        }
+                    } finally {
+                        pendingTimers.remove(id)
+                    }
+                }
+            })
+            function("clearTimeout", object : FunctionBinding<Unit> {
+                override fun invoke(args: Array<Any?>) {
+                    val id = args.getOrNull(0)?.toString()?.toDoubleOrNull()?.toInt() ?: return
+                    pendingTimers.remove(id)?.complete(Unit)
                 }
             })
         }
@@ -325,12 +373,22 @@ internal object QuickJsExecutor {
                 };
             };
 
-            var setTimeout = async function(fn, ms) {
-                await __spine.setTimeout(null, ms || 0);
-                if (typeof fn === 'function') fn();
-                return 0;
+            var __spineCancelledTimers = Object.create(null);
+            var setTimeout = function(fn, ms) {
+                var id = __spine.allocTimer();
+                __spine.waitTimer(id, ms || 0).then(function(shouldFire) {
+                    if (shouldFire && !__spineCancelledTimers[id] && typeof fn === 'function') {
+                        fn();
+                    }
+                    delete __spineCancelledTimers[id];
+                });
+                return id;
             };
-            var clearTimeout = function(id) {};
+            var clearTimeout = function(id) {
+                if (id === undefined || id === null) return;
+                __spineCancelledTimers[id] = true;
+                __spine.clearTimeout(id);
+            };
             """.trimIndent()
         )
     }
@@ -341,6 +399,7 @@ internal object QuickJsExecutor {
 
     private suspend fun fetchUrl(url: String, method: String, headersJson: String, body: String?): Pair<Int, String> {
         return try {
+            SpineUrlGuard.requirePublicHttpUrl(url)
             val builder = Request.Builder()
                 .url(url)
 
@@ -387,7 +446,17 @@ internal object QuickJsExecutor {
 
                     override fun onResponse(call: Call, response: Response) {
                         try {
-                            val result = response.use { it.code to it.body.string() }
+                            val result = response.use { resp ->
+                                val declaredLength = resp.body.contentLength()
+                                if (declaredLength > SpineUrlGuard.MAX_RESPONSE_BYTES) {
+                                    throw IOException("fetch response exceeds ${SpineUrlGuard.MAX_RESPONSE_BYTES} byte limit")
+                                }
+                                val charset = resp.body.contentType()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8
+                                val text = resp.body.byteStream().use { stream ->
+                                    SpineUrlGuard.readBoundedString(stream, charset, SpineUrlGuard.MAX_RESPONSE_BYTES)
+                                }
+                                resp.code to text
+                            }
                             if (continuation.isActive) continuation.resume(result)
                         } catch (error: Exception) {
                             if (continuation.isActive) continuation.resumeWithException(error)

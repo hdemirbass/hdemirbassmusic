@@ -1,4 +1,4 @@
-﻿/*
+/*
  * Ported from Orchard (https://github.com/SFG5453/Orchard).
  *
  * Copyright (C) 2026 SFG545 (original Orchard implementation)
@@ -31,6 +31,7 @@
 #include <vector>
 
 #include "analyzer/vocal_spectrogram.h"
+#include "jni_guard.h"
 
 extern "C" {
 
@@ -44,25 +45,19 @@ Java_com_hdemirbassmusic_music_playback_smart_VocalSpectrogram_nativeCompute(
     jfloatArray left,
     jfloatArray right,
     jdouble sample_rate) {
-  const jsize left_count = env->GetArrayLength(left);
-  const jsize right_count = env->GetArrayLength(right);
+  return hdemirbassmusic::smart::jni::RunGuarded(env, [&]() -> jfloatArray {
+    std::vector<std::vector<float>> channels(2);
+    if (!hdemirbassmusic::smart::jni::ReadFloatArray(env, left, "left must not be null", channels[0])) {
+      return nullptr;
+    }
+    if (!hdemirbassmusic::smart::jni::ReadFloatArray(env, right, "right must not be null", channels[1])) {
+      return nullptr;
+    }
 
-  std::vector<std::vector<float>> channels(2);
-  channels[0].resize(static_cast<size_t>(left_count));
-  channels[1].resize(static_cast<size_t>(right_count));
-  if (left_count > 0) env->GetFloatArrayRegion(left, 0, left_count, channels[0].data());
-  if (right_count > 0) env->GetFloatArrayRegion(right, 0, right_count, channels[1].data());
-
-  const hdemirbassmusic::smart::VocalSpectrogram spectrogram =
-      hdemirbassmusic::smart::ComputeVocalSpectrogram(channels, sample_rate);
-
-  const jsize produced = static_cast<jsize>(spectrogram.values.size());
-  jfloatArray result = env->NewFloatArray(produced);
-  if (result == nullptr) return nullptr;
-  if (produced > 0) {
-    env->SetFloatArrayRegion(result, 0, produced, spectrogram.values.data());
-  }
-  return result;
+    const hdemirbassmusic::smart::VocalSpectrogram spectrogram =
+        hdemirbassmusic::smart::ComputeVocalSpectrogram(channels, sample_rate);
+    return hdemirbassmusic::smart::jni::ToJavaFloatArray(env, spectrogram.values);
+  });
 }
 
 JNIEXPORT jint JNICALL

@@ -104,18 +104,6 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
 
-            <!-- Listen Together invite link (HTTPS App Link - works after APK installation verification) -->
-            <intent-filter android:autoVerify="true">
-                <action android:name="android.intent.action.VIEW" />
-
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-
-                <data android:scheme="https" />
-                <data android:host="vivimusic-listen-together.onrender.com" />
-                <data android:pathPrefix="/listen" />
-            </intent-filter>
-
             <!-- Party invite: hdemirbassmusic://party/CODE -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -127,7 +115,7 @@
                 <data android:host="party" />
             </intent-filter>
 
-            <!-- General hdemirbassmusic scheme for direct deep links (hdemirbassmusic://watch?v=..., hdemirbassmusic://playlist?list=..., etc.) -->
+            <!-- General hdemirbassmusic scheme for direct deep links (hdemirbassmusic://listen?code=..., hdemirbassmusic://watch?v=..., hdemirbassmusic://playlist?list=..., etc.) -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
@@ -138,19 +126,8 @@
                 <data android:scheme="hdemirbassmusic" />
             </intent-filter>
 
-            <!-- Custom scheme for direct opens from browser (works in ALL browsers) -->
+            <!-- Youtube filter (no autoVerify: unowned third-party domain) -->
             <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-
-                <data android:scheme="vivimusic" />
-                <data android:host="listen" />
-            </intent-filter>
-
-            <!-- Youtube filter -->
-            <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
                 <action android:name="android.nfc.action.NDEF_DISCOVERED" />
@@ -180,35 +157,7 @@
                 <data android:pathPrefix="/search" />
             </intent-filter>
 
-            <!-- hdemirbassmusic domain filter -->
-            <intent-filter android:autoVerify="true">
-                <action android:name="android.intent.action.VIEW" />
-                <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
-                <action android:name="android.nfc.action.NDEF_DISCOVERED" />
-
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-
-                <data android:scheme="http" />
-                <data android:scheme="https" />
-                <data android:host="hdemirbassmusic.aryavl.com" />
-                <!-- video prefix -->
-                <data android:pathPrefix="/v/" />
-                <data android:pathPrefix="/watch" />
-                <data android:pathPrefix="/song/" />
-                <!-- channel prefix -->
-                <data android:pathPrefix="/channel/" />
-                <data android:pathPrefix="/artist/" />
-                <!-- playlist prefix -->
-                <data android:pathPrefix="/playlist" />
-                <!-- album prefix -->
-                <data android:pathPrefix="/album/" />
-                <data android:pathPrefix="/browse/" />
-                <!-- search prefix -->
-                <data android:pathPrefix="/search" />
-            </intent-filter>
-
-            <intent-filter android:autoVerify="true">
+            <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
                 <action android:name="android.nfc.action.NDEF_DISCOVERED" />
@@ -578,11 +527,6 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/turntable_widget_info" />
         </receiver>
-
-        <!-- Google Cast Options Provider -->
-        <meta-data
-            android:name="com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME"
-            android:value="com.hdemirbassmusic.music.cast.CastOptionsProvider" />
     </application>
 
 </manifest>
