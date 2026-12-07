@@ -2,7 +2,7 @@ name: Nightly GMS Release Build
 
 on:
   push:
-    branches: [ 'main' ]
+    branches: [ 'master' ]
     paths-ignore:
       - 'README.md'
       - 'fastlane/**'
@@ -151,7 +151,7 @@ jobs:
           NOTES=".github/release-notes/${TAG}.md"
           if [ ! -f "$NOTES" ]; then
             NOTES="${RUNNER_TEMP}/hdemirbassmusic-nightly-notes.md"
-            printf '# hdemirbassmusic %s Nightly\n\nPre-release build from the main branch. Nightly builds may be unstable.\n' "$VERSION" > "$NOTES"
+            printf '# hdemirbassmusic %s Nightly\n\nPre-release build from the master branch. Nightly builds may be unstable.\n' "$VERSION" > "$NOTES"
           fi
           APK=$(find app/build/outputs/apk/universalGms/release -name '*.apk' | head -n 1)
           cp "$APK" hdemirbassmusic-universal-gms.apk
