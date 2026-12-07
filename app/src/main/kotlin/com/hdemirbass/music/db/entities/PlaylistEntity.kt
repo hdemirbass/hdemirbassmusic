@@ -13,7 +13,6 @@ import com.music.innertube.YouTube
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import org.apache.commons.lang3.RandomStringUtils
 import java.time.LocalDateTime
 
 @Immutable
@@ -48,7 +47,7 @@ data class PlaylistEntity(
         const val UPLOADED_PLAYLIST_ID = "LP_UPLOADED"
         const val LOCAL_PLAYLIST_ID = "LP_LOCAL"
 
-        fun generatePlaylistId() = "LP" + RandomStringUtils.insecure().next(8, true, false)
+        fun generatePlaylistId() = "LP" + randomAsciiLetters(8)
     }
 
     val shareLink: String?

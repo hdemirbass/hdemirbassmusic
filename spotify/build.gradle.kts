@@ -95,6 +95,7 @@ val buildSpotifyNative = tasks.register<Exec>("buildSpotifyNative") {
     enabled = missingNativeTools.isEmpty()
     workingDir = file("native")
     inputs.dir("native/src")
+    inputs.dir("native/vendor")
     inputs.files("native/Cargo.toml", "native/Cargo.lock")
     inputs.property("abis", spotifyNativeAbis)
     inputs.property("ndkVersion", pinnedNdkVersion)

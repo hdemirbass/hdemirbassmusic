@@ -112,4 +112,98 @@ class BackupArchiveEntryPolicyTest {
         }
     }
 
+    @Test
+    fun excludesDeviceBoundAndDefaultCredentialFiles() {
+        // Keystore-encrypted SharedPreferences are always excluded from backup and restore.
+        listOf("spotify_provider_credentials.xml", "network_music_sources.xml").forEach { name ->
+            org.junit.Assert.assertFalse(BackupArchiveEntryPolicy.shouldBackupSharedPrefs(name, includeCredentials = false))
+            org.junit.Assert.assertFalse(BackupArchiveEntryPolicy.shouldBackupSharedPrefs(name, includeCredentials = true))
+            org.junit.Assert.assertFalse(BackupArchiveEntryPolicy.shouldRestoreSharedPrefs(name))
+        }
+        // Plaintext credentials are excluded unless explicitly opted in.
+        org.junit.Assert.assertFalse(BackupArchiveEntryPolicy.shouldBackupSharedPrefs("lyrics_credentials.xml", includeCredentials = false))
+        org.junit.Assert.assertTrue(BackupArchiveEntryPolicy.shouldBackupSharedPrefs("lyrics_credentials.xml", includeCredentials = true))
+        org.junit.Assert.assertTrue(BackupArchiveEntryPolicy.shouldBackupSharedPrefs("jam.xml", includeCredentials = false))
+
+        // MMKV auth_seed mirror is excluded on both backup and restore.
+        org.junit.Assert.assertFalse(BackupArchiveEntryPolicy.shouldIncludeMmkvFile("auth_seed"))
+        org.junit.Assert.assertFalse(BackupArchiveEntryPolicy.shouldIncludeMmkvFile("auth_seed.crc"))
+        org.junit.Assert.assertTrue(BackupArchiveEntryPolicy.shouldIncludeMmkvFile("eq_profiles"))
+    }
+
+    @Test
+    fun copyBoundedAndReadBoundedRejectOversizedPayloads() {
+        val data = ByteArray(1024) { 'a'.code.toByte() }
+        assertEquals(
+            "aaaa",
+            BackupArchiveEntryPolicy.readBoundedUtf8("aaaa".byteInputStream(), maxBytes = 4),
+        )
+        org.junit.Assert.assertThrows(IllegalStateException::class.java) {
+            BackupArchiveEntryPolicy.readBoundedUtf8(data.inputStream(), maxBytes = 128)
+        }
+        org.junit.Assert.assertThrows(IllegalStateException::class.java) {
+            BackupArchiveEntryPolicy.copyBounded(
+                input = data.inputStream(),
+                output = java.io.ByteArrayOutputStream(),
+                maxEntryBytes = 2048,
+                remainingTotalBytes = 512,
+            )
+        }
+    }
+
+    @Test
+    fun verifyManifestEntriesRejectsUnmanifestedAndCorruptStagedFiles() {
+        val dir = Files.createTempDirectory("backup-manifest-verify-test").toFile()
+        try {
+            val good = File(dir, "jam.staged").apply { writeText("ok") }
+            val extra = File(dir, "sneaky.staged").apply { writeText("injected") }
+            val goodEntry = good.computeManifestEntry("shared_prefs/jam.xml")
+            val manifest = BackupManifest(
+                formatVersion = BackupManifest.CURRENT_FORMAT_VERSION,
+                appVersionName = "2.2.0",
+                appVersionCode = 202_009_999L,
+                createdAtEpochMs = 1L,
+                entries = listOf(goodEntry),
+            )
+
+            // Valid staged entry passes (and extra manifest entry for un-restored file is allowed).
+            BackupArchiveEntryPolicy.verifyManifestEntries(
+                manifest = manifest.copy(
+                    entries = listOf(goodEntry, BackupManifest.Entry("future/thing", 3L, "0".repeat(64))),
+                ),
+                stagedFiles = listOf(StagedFileReplacement(good, File(dir, "jam.xml"), "shared_prefs/jam.xml")),
+            )
+
+            // Unmanifested staged file MUST be rejected.
+            org.junit.Assert.assertThrows(IllegalStateException::class.java) {
+                BackupArchiveEntryPolicy.verifyManifestEntries(
+                    manifest = manifest,
+                    stagedFiles = listOf(
+                        StagedFileReplacement(good, File(dir, "jam.xml"), "shared_prefs/jam.xml"),
+                        StagedFileReplacement(extra, File(dir, "sneaky.xml"), "shared_prefs/sneaky.xml"),
+                    ),
+                )
+            }
+
+            // Duplicate manifest entry MUST be rejected.
+            org.junit.Assert.assertThrows(IllegalStateException::class.java) {
+                BackupArchiveEntryPolicy.verifyManifestEntries(
+                    manifest = manifest.copy(entries = listOf(goodEntry, goodEntry)),
+                    stagedFiles = listOf(StagedFileReplacement(good, File(dir, "jam.xml"), "shared_prefs/jam.xml")),
+                )
+            }
+
+            // Tampered staged bytes MUST be rejected.
+            good.writeText("no")
+            org.junit.Assert.assertThrows(IllegalStateException::class.java) {
+                BackupArchiveEntryPolicy.verifyManifestEntries(
+                    manifest = manifest,
+                    stagedFiles = listOf(StagedFileReplacement(good, File(dir, "jam.xml"), "shared_prefs/jam.xml")),
+                )
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
 }

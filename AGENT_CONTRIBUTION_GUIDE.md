@@ -13,20 +13,22 @@ The repository is a Gradle multi-module Android project. Current modules are:
 
 | Module | Responsibility |
 | --- | --- |
-| `app/` | Android application, app navigation, screens, ViewModels, playback service, persistence, settings, and feature wiring. |
-| `hig/` | Shared Cupertino-style controls, theme primitives, accessibility helpers, and glass/backdrop utilities. |
-| `innertube/` | YouTube Music / InnerTube client and related models. |
-| `lyrics/` | Lyrics providers, parsing, and presentation support. |
-| `canvas/` | Animated canvas and catalog-related functionality. |
-| `artwork/` | Artwork loading, caching, and presentation support. |
-| `spotify/` | Spotify authentication and import integration. |
-| `integrations/` | External integrations such as Discord and music recognition. |
-| `network-storage/` | Network music storage, including SMB and WebDAV support. |
-| `spine/` | Add-on module hosting and lifecycle. |
+| `app/` | Android application (`:app`), app navigation, screens, ViewModels, playback service, persistence, settings, and feature wiring. |
+| `core/hig/` | Shared Cupertino-style controls (`:hig`), theme primitives, accessibility helpers, and glass/backdrop utilities. |
+| `core/innertube/` | YouTube Music / InnerTube client (`:innertube`) and related models. |
+| `core/design-system/` | Shared design tokens, typography, and Compose Multiplatform resources (`:design-system`). |
+| `feature/` | Shared KMP domain/data/presentation modules (`lyrics`, `canvas`, `playback`, `history`, `library`, `search`, `catalog`, `account`, `listen-together`, `modules`, `network-storage`). |
+| `canvas/` | JVM animated canvas and catalog-related functionality (`:canvas`). |
+| `artwork/` | Artwork loading, caching, and presentation support (`:artwork`). |
+| `spotify/` | Spotify authentication, import integration, and Rust native engine (`:spotify`, `spotify/native/`). |
+| `integrations/` | External integrations such as Discord, Last.fm, JioSaavn, and music recognition (`:integrations`). |
+| `network-storage/` | Android network music storage, including SMB and WebDAV support (`:network-storage`). |
+| `spine/` | Android QuickJS add-on module hosting and lifecycle (`:spine`). |
+| `clients/kmp/` | Separate Kotlin Multiplatform client workspace (`clients/kmp/gradle/libs.versions.toml`). |
 
 `listen-together-server/` is a separate server component. Keep Android changes out of it unless the task requires coordinated server behavior.
 
-Before placing code, inspect the current module and neighboring implementation. The codebase is the source of truth when a generic bundled skill suggests a different setup. The KMP migration has selected Koin for dependency injection across Android and the new clients. Move the existing Hilt graph incrementally with each feature migration; do not add Hilt bindings for features already migrated to Koin. Do not migrate a feature to a new architecture as part of an unrelated change.
+Before placing code, inspect the current module and neighboring implementation. The codebase is the source of truth when a generic bundled skill suggests a different setup. Both the Android app and shared KMP clients use Koin exclusively for dependency injection; do not add Hilt annotations or bindings. Do not migrate a feature to a new architecture as part of an unrelated change.
 
 ## Contribution owner and scope
 
@@ -71,7 +73,7 @@ Do not create a module for a handful of files, a single screen, or organization 
 
 ## UI, HIG, and glass surfaces
 
-- Follow hdemirbassmusic's HIG and existing design language. Look at `hig/`, nearby screens, themes, and existing shared components before designing a control.
+- Follow hdemirbassmusic's HIG and existing design language. Look at `core/hig/`, nearby screens, themes, and existing shared components before designing a control.
 - Do not build new UI with Material Design components or Material theming. Use the project’s Cupertino-style and custom hdemirbassmusic components. Existing non-visual AndroidX/Compose infrastructure is fine where the project already uses it.
 - For a popup menu, inspect `CupertinoDropdownMenu` and current glass menu patterns. For a bottom sheet, inspect `CupertinoModalBottomSheet` and existing hdemirbassmusic sheet implementations. Use the glass surface that samples the correct nearby backdrop; do not approximate it with a plain translucent fill when an established glass component applies.
 - Use the correct backdrop source and surface scope. A glass surface should sample the content behind its intended visual region, remain legible over changing artwork, and avoid stacking translucent glass surfaces in a way that destroys contrast.

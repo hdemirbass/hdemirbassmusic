@@ -274,6 +274,45 @@ class GitHubReleaseSourceTest {
     }
 
     @Test
+    fun singleMalformedManifestIsSkippedWhenEarlierValidReleaseExists() {
+        val brokenNewest = release(2, "2.0.8", 200_089_999)
+        val validOlder = release(1, "2.0.7", 200_079_999)
+        val fetcher = Fetcher(
+            mapOf(
+                manifestUrlOf(brokenNewest) to "{not json",
+                manifestUrlOf(validOlder) to manifestJson(validOlder),
+            ),
+        )
+        val selected = GitHubReleaseSource.selectRelease(
+            releasesJson(brokenNewest, validOlder),
+            includePrerelease = false,
+            target = target,
+            fetch = fetcher,
+        )
+        assertEquals("2.0.7", selected!!.version)
+    }
+
+    @Test
+    fun singleMalformedManifestReturnsNullWhenOtherValidReleaseIsAlreadyInstalled() {
+        val brokenNewest = release(2, "2.0.8", 200_089_999)
+        val alreadyInstalled = release(1, "2.0.5", 200_059_999)
+        val fetcher = Fetcher(
+            mapOf(
+                manifestUrlOf(brokenNewest) to "{not json",
+                manifestUrlOf(alreadyInstalled) to manifestJson(alreadyInstalled),
+            ),
+        )
+        assertNull(
+            GitHubReleaseSource.selectRelease(
+                releasesJson(brokenNewest, alreadyInstalled),
+                includePrerelease = false,
+                target = target,
+                fetch = fetcher,
+            ),
+        )
+    }
+
+    @Test
     fun trustedUrlsAreHttpsGitHubHostsOnly() {
         listOf(
             "https://api.github.com/repos/hdemirbass/hdemirbassmusic/releases",

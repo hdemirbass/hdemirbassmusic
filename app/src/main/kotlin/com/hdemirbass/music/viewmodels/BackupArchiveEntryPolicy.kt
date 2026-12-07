@@ -138,8 +138,10 @@ internal object BackupArchiveEntryPolicy {
             }
         }
         for (staged in stagedFiles) {
-            val expected = byName[staged.entryName]
-                ?: error("Backup archive contains unmanifested entry: ${staged.entryName}")
+            val entryName = staged.entryName
+                ?: error("Backup archive contains staged entry without an archive name: ${staged.destinationFile.name}")
+            val expected = byName[entryName]
+                ?: error("Backup archive contains unmanifested entry: $entryName")
             val actual = staged.stagedFile.computeManifestEntry(expected.name)
             check(actual.sizeBytes == expected.sizeBytes && actual.sha256.equals(expected.sha256, ignoreCase = true)) {
                 "Backup integrity check failed for ${expected.name}: " +

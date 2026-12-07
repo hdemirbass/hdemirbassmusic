@@ -9,7 +9,7 @@ version = "0.1.0"
 kotlin {
     android {
         namespace = "com.hdemirbassmusic.shared.lyrics"
-        compileSdk = 36
+        compileSdk = 37
         minSdk = 26
     }
 

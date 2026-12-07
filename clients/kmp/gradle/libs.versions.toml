@@ -23,6 +23,7 @@ room = "2.8.4"
 sqlite = "2.6.2"
 ksp = "2.3.6"
 macosUi = "1.1.0"
+quickjsKt = "1.0.15"
 
 [libraries]
 nucleus-macos-ui = { module = "dev.nucleusframework:compose-macos-ui", version.ref = "macosUi" }
@@ -64,6 +65,7 @@ androidx-webkit = { module = "androidx.webkit:webkit", version.ref = "webkit" }
 room-runtime = { module = "androidx.room:room-runtime", version.ref = "room" }
 room-compiler = { module = "androidx.room:room-compiler", version.ref = "room" }
 sqlite-bundled = { module = "androidx.sqlite:sqlite-bundled", version.ref = "sqlite" }
+quickjs-kt = { module = "io.github.dokar3:quickjs-kt", version.ref = "quickjsKt" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

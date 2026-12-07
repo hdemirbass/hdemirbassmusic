@@ -67,19 +67,21 @@ hdemirbassmusic is a Gradle multi-module Android project. Keep code in the modul
 
 | Path | Responsibility |
 | --- | --- |
-| `app/` | Android application, screens, ViewModels, navigation, playback service, persistence, and app wiring. |
-| `hig/` | Shared Cupertino-style controls, theme primitives, accessibility helpers, and glass utilities. |
-| `innertube/` | InnerTube client and related models. |
-| `lyrics/` | Lyrics providers, parsing, and lyrics support. |
-| `canvas/` | Animated canvas and catalog features. |
-| `artwork/` | Artwork loading, caching, and transitions. |
-| `spotify/` | Spotify authentication and playlist import. |
-| `integrations/` | Discord, Last.fm, music recognition, and related integrations. |
-| `network-storage/` | SMB and WebDAV music sources. |
-| `spine/` | Add-on module hosting and lifecycle. |
-| `listen-together-server/` | Server component for Listen Together. |
+| `app/` | Android application (`:app`), screens, ViewModels, navigation, playback service, persistence, and Koin app wiring. |
+| `core/hig/` | Shared Cupertino-style controls (`:hig`), theme primitives, accessibility helpers, and glass utilities. |
+| `core/innertube/` | InnerTube client (`:innertube`) and related models. |
+| `core/design-system/` | Shared design tokens and Compose Multiplatform typography/resources (`:design-system`). |
+| `feature/` | Shared domain/data/presentation KMP modules (`lyrics`, `canvas`, `playback`, `history`, `library`, `search`, `catalog`, `account`, `listen-together`, `modules`, `network-storage`). |
+| `canvas/` | JVM animated canvas and catalog provider module (`:canvas`). |
+| `artwork/` | Artwork loading, caching, and transitions (`:artwork`). |
+| `spotify/` | Spotify authentication, playlist import, and Rust native playback engine (`:spotify`, `spotify/native/`). |
+| `integrations/` | Discord, Last.fm, JioSaavn, music recognition, and related integrations (`:integrations`). |
+| `network-storage/` | Android SMB and WebDAV music source integration (`:network-storage`). |
+| `spine/` | Android QuickJS add-on module hosting and lifecycle (`:spine`). |
+| `clients/kmp/` | Separate Kotlin Multiplatform client workspace and version catalog. |
+| `listen-together-server/` | Cloudflare Worker + Durable Objects server for Listen Together. |
 
-The Android app uses Jetpack Compose for UI, Media3 for playback, Room for the local library, and DataStore for preferences. App modules are wired through the existing Hilt setup.
+The Android app uses Jetpack Compose for UI, Media3 for playback, Room for the local library, DataStore/MMKV for preferences, and Koin for dependency injection.
 
 ## Build locally
 

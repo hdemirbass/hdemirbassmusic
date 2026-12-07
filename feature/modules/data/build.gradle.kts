@@ -16,7 +16,7 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             api(project(":modules-core"))
-            implementation("io.github.dokar3:quickjs-kt:1.0.15")
+            implementation(libs.quickjs.kt)
             implementation(libs.kotlinx.atomicfu)
         }
         androidMain.dependencies { implementation(libs.ktor.client.okhttp) }
