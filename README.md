@@ -22,7 +22,7 @@
 </div>
 
 > [!WARNING]
-> **The current stable version is outdated, so I have removed it from Releases.** Please try **[shaly version 2.2.0](https://github.com/hdemirbass/hdemirbassmusic/releases)** instead.
+> **The current stable version is outdated, so I have removed it from Releases.** Please try **[shaly version 2.3.0](https://github.com/hdemirbass/hdemirbassmusic/releases)** instead.
 
 hdemirbassmusic brings music discovery, playback, lyrics, and your library together in one Android app. It is built with Kotlin, Jetpack Compose, and Media3, with custom Cupertino-style controls and Liquid Glass surfaces.
 
@@ -57,7 +57,7 @@ hdemirbassmusic brings music discovery, playback, lyrics, and your library toget
 ## Download
 
 - **Stable:** Removed from Releases because it is outdated.
-- **Shaly (v2.2.0):** Download **shaly version 2.2.0** from [GitHub Releases](https://github.com/hdemirbass/hdemirbassmusic/releases).
+- **Shaly (v2.3.0):** Download **shaly version 2.3.0** from [GitHub Releases](https://github.com/hdemirbass/hdemirbassmusic/releases).
 
 hdemirbassmusic supports Android 8.0 (API 26) and later. Install APKs only from sources you trust. Android may ask you to allow installation from the app you used to download the APK.
 
