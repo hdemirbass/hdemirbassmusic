@@ -76,6 +76,7 @@ import com.hdemirbassmusic.music.constants.SongSortDescendingKey
 import com.hdemirbassmusic.music.constants.SongSortType
 import com.hdemirbassmusic.music.constants.SongSortTypeKey
 import com.hdemirbassmusic.music.constants.YtmSyncKey
+import com.hdemirbassmusic.music.constants.ShowYouTubeMusicInLibrarySongsKey
 import com.hdemirbassmusic.music.extensions.toMediaItem
 import com.hdemirbassmusic.music.playback.queues.ListQueue
 import com.hdemirbassmusic.music.ui.component.ListScrollRail
@@ -121,6 +122,7 @@ fun LibrarySongsScreen(
     val (sortDescending, onSortDescendingChange) = rememberPreference(SongSortDescendingKey, true)
 
     val (ytmSync) = rememberPreference(YtmSyncKey, true)
+    val (showYtMusic) = rememberPreference(ShowYouTubeMusicInLibrarySongsKey, true)
     val hideExplicit by rememberPreference(key = HideExplicitKey, defaultValue = false)
     val hideVideoSongs by rememberPreference(key = HideVideoSongsKey, defaultValue = false)
     val dataSaverEnabled by rememberPreference(key = DataSaverEnabledKey, defaultValue = false)
@@ -150,13 +152,18 @@ fun LibrarySongsScreen(
         hasStoragePermission = granted
     }
 
-    LaunchedEffect(Unit) {
-        if (ytmSync) {
+    LaunchedEffect(ytmSync, showYtMusic, localOnly, filter) {
+        if (ytmSync && showYtMusic && !localOnly) {
             when (filter) {
-                SongFilter.LIKED -> viewModel.syncLikedSongs()
+                SongFilter.LIKED -> {
+                    // Sync library songs so YT Music folders appear in the LIKED-or-library query.
+                    viewModel.syncLibrarySongs()
+                    viewModel.syncLikedSongs()
+                }
                 SongFilter.LIBRARY -> viewModel.syncLibrarySongs()
                 SongFilter.UPLOADED -> viewModel.syncUploadedSongs()
-                else -> return@LaunchedEffect
+                // LOCAL and DOWNLOADED never need YouTube Music data.
+                else -> {}
             }
         }
     }

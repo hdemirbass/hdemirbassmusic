@@ -72,6 +72,7 @@ import com.hdemirbassmusic.music.constants.HideExplicitKey
 import com.hdemirbassmusic.music.constants.DataSaverEnabledKey
 import com.hdemirbassmusic.music.constants.HideVideoSongsKey
 import com.hdemirbassmusic.music.constants.HideYoutubeShortsKey
+import com.hdemirbassmusic.music.constants.ShowYouTubeMusicInLibrarySongsKey
 import com.hdemirbassmusic.music.constants.LanguageCodeToName
 import com.hdemirbassmusic.music.constants.RandomizeHomeOrderKey
 import com.hdemirbassmusic.music.constants.ShowHomeMoodFiltersKey
@@ -105,6 +106,7 @@ fun ContentSettings(
     val (hideVideoSongs, onHideVideoSongsChange) = rememberPreference(key = HideVideoSongsKey, defaultValue = false)
 
     val (hideYoutubeShorts, onHideYoutubeShortsChange) = rememberPreference(key = HideYoutubeShortsKey, defaultValue = false)
+    val (showYtMusicInLibrary, onShowYtMusicInLibraryChange) = rememberPreference(key = ShowYouTubeMusicInLibrarySongsKey, defaultValue = true)
     val (showWrappedCard, onShowWrappedCardChange) = rememberPreference(key = ShowWrappedCardKey, defaultValue = false)
     val (showMoodFilters, onShowMoodFiltersChange) = rememberPreference(
         key = ShowHomeMoodFiltersKey,
@@ -256,6 +258,18 @@ fun ContentSettings(
                         )
                     },
                     onClick = { onHideYoutubeShortsChange(!hideYoutubeShorts) }
+                ),
+                IosSettingsItem(
+                    icon = rememberVectorPainter(SfSymbols.Monochrome.SFGlobe),
+                    title = { Text(stringResource(R.string.show_yt_music_in_library_songs)) },
+                    description = { Text(stringResource(R.string.show_yt_music_in_library_songs_desc)) },
+                    trailingContent = {
+                        Switch(
+                            checked = showYtMusicInLibrary,
+                            onCheckedChange = onShowYtMusicInLibraryChange
+                        )
+                    },
+                    onClick = { onShowYtMusicInLibraryChange(!showYtMusicInLibrary) }
                 )
             )
         )

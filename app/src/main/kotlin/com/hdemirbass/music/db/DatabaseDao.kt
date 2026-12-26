@@ -150,6 +150,23 @@ interface DatabaseDao {
     @Query("SELECT * FROM song WHERE liked ORDER BY totalPlayTime")
     fun likedSongsByPlayTimeAsc(): Flow<List<Song>>
 
+    /** Liked songs UNION YouTube Music library songs, deduped by id. */
+    @Transaction
+    @Query("SELECT * FROM song WHERE liked OR inLibrary IS NOT NULL ORDER BY rowId")
+    fun likedOrLibrarySongsByRowIdAsc(): Flow<List<Song>>
+
+    @Transaction
+    @Query("SELECT * FROM song WHERE liked OR inLibrary IS NOT NULL ORDER BY CASE WHEN liked AND likedDate IS NOT NULL THEN likedDate ELSE inLibrary END")
+    fun likedOrLibrarySongsByCreateDateAsc(): Flow<List<Song>>
+
+    @Transaction
+    @Query("SELECT * FROM song WHERE liked OR inLibrary IS NOT NULL ORDER BY title COLLATE NOCASE")
+    fun likedOrLibrarySongsByNameAsc(): Flow<List<Song>>
+
+    @Transaction
+    @Query("SELECT * FROM song WHERE liked OR inLibrary IS NOT NULL ORDER BY totalPlayTime")
+    fun likedOrLibrarySongsByPlayTimeAsc(): Flow<List<Song>>
+
     /** Ids only — [DownloadUtil] watches this to auto-download newly liked songs. */
     @Query("SELECT id FROM song WHERE liked")
     fun likedSongIds(): Flow<List<String>>
@@ -169,6 +186,21 @@ interface DatabaseDao {
                 .flowOn(Dispatchers.Default)
 
         SongSortType.PLAY_TIME -> likedSongsByPlayTimeAsc()
+    }.map { it.reversed(descending) }
+
+    /** Liked + YouTube Music library songs (WHERE liked OR inLibrary IS NOT NULL). */
+    fun likedOrLibrarySongs(
+        sortType: SongSortType,
+        descending: Boolean,
+    ) = when (sortType) {
+        SongSortType.CREATE_DATE -> likedOrLibrarySongsByCreateDateAsc()
+        SongSortType.NAME -> likedOrLibrarySongsByNameAsc()
+
+        SongSortType.ARTIST ->
+            likedOrLibrarySongsByRowIdAsc().map(::sortSongsByArtistGraph)
+                .flowOn(Dispatchers.Default)
+
+        SongSortType.PLAY_TIME -> likedOrLibrarySongsByPlayTimeAsc()
     }.map { it.reversed(descending) }
 
     @Transaction

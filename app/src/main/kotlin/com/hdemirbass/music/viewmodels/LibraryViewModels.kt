@@ -27,6 +27,7 @@ import com.hdemirbassmusic.music.constants.ArtistSortType
 import com.hdemirbassmusic.music.constants.ArtistSortTypeKey
 import com.hdemirbassmusic.music.constants.HideExplicitKey
 import com.hdemirbassmusic.music.constants.HideVideoSongsKey
+import com.hdemirbassmusic.music.constants.ShowYouTubeMusicInLibrarySongsKey
 import com.hdemirbassmusic.music.constants.DataSaverEnabledKey
 import com.hdemirbassmusic.music.constants.HideYoutubeShortsKey
 import com.hdemirbassmusic.music.constants.LocalOnlyModeKey
@@ -76,7 +77,37 @@ private data class SongLibraryOptions(
     val descending: Boolean,
     val hideExplicit: Boolean,
     val hideVideoSongs: Boolean,
+    val showYouTubeMusic: Boolean,
 )
+
+/**
+ * Pure helpers for the Library → Songs toggle logic, extracted so they can be
+ * unit-tested without Android/DataStore dependencies.
+ */
+internal object LibrarySongsQueryLogic {
+    /**
+     * Derives the effective `showYouTubeMusic` flag from stored preferences.
+     * Local-only mode always wins: remote YouTube Music tracks stay hidden
+     * regardless of the toggle.
+     */
+    fun effectiveShowYouTubeMusic(localOnly: Boolean, storedPreference: Boolean?): Boolean =
+        !localOnly && (storedPreference ?: true)
+
+    /**
+     * Decides whether the LIKED filter should use the `likedOrLibrarySongs()`
+     * query (which includes YouTube Music library tracks) instead of plain
+     * `likedSongs()`.
+     */
+    fun usesLikedOrLibraryQuery(filter: SongFilter, showYouTubeMusic: Boolean): Boolean =
+        filter == SongFilter.LIKED && showYouTubeMusic
+
+    /**
+     * Decides whether the LIBRARY filter's results should be post-filtered
+     * to local/downloaded-only tracks (because the toggle is OFF).
+     */
+    fun shouldFilterLibraryToLocalOnly(filter: SongFilter, showYouTubeMusic: Boolean): Boolean =
+        filter == SongFilter.LIBRARY && !showYouTubeMusic
+}
 
 data class LibrarySongsSnapshot(
     val filter: SongFilter,
@@ -123,35 +154,51 @@ class LibrarySongsViewModel(
     val allSongs =
         context.dataStore.data
             .map { preferences ->
+                val localOnly = preferences[LocalOnlyModeKey] == true
                 SongLibraryOptions(
                     // Keep the saved filter so it returns when local-only mode is turned off.
-                    filter = if (preferences[LocalOnlyModeKey] == true) SongFilter.LOCAL
+                    filter = if (localOnly) SongFilter.LOCAL
                     else preferences[SongFilterKey].toEnum(SongFilter.LIKED),
                     sortType = preferences[SongSortTypeKey].toEnum(SongSortType.CREATE_DATE),
                     descending = preferences[SongSortDescendingKey] ?: true,
                     hideExplicit = preferences[HideExplicitKey] ?: false,
                     hideVideoSongs = (preferences[HideVideoSongsKey] ?: false) ||
                         (preferences[DataSaverEnabledKey] ?: false),
+                    showYouTubeMusic = LibrarySongsQueryLogic.effectiveShowYouTubeMusic(
+                        localOnly = localOnly,
+                        storedPreference = preferences[ShowYouTubeMusicInLibrarySongsKey],
+                    ),
                 )
             }.distinctUntilChanged()
             .flatMapLatest { options ->
                 val songs = when (options.filter) {
                     SongFilter.LIBRARY -> database.songs(options.sortType, options.descending)
-                    SongFilter.LIKED -> database.likedSongs(options.sortType, options.descending)
+                    SongFilter.LIKED ->
+                        if (LibrarySongsQueryLogic.usesLikedOrLibraryQuery(options.filter, options.showYouTubeMusic)) {
+                            database.likedOrLibrarySongs(options.sortType, options.descending)
+                        } else {
+                            database.likedSongs(options.sortType, options.descending)
+                        }
                     SongFilter.DOWNLOADED -> database.downloadedSongs(options.sortType, options.descending)
                     SongFilter.UPLOADED -> database.uploadedSongs(options.sortType, options.descending)
                     SongFilter.LOCAL -> database.localSongs(options.sortType, options.descending)
                 }
                 songs
-                    .map {
+                    .map { list ->
+                        val filtered = list.filterExplicit(options.hideExplicit)
+                            .filterVideoSongs(options.hideVideoSongs)
+                            .let { result ->
+                                if (LibrarySongsQueryLogic.shouldFilterLibraryToLocalOnly(options.filter, options.showYouTubeMusic)) {
+                                    result.filter { song -> song.song.isLocal || song.song.isDownloaded }
+                                } else result
+                            }
                         LibrarySongsSnapshot(
                             filter = options.filter,
                             sortType = options.sortType,
                             descending = options.descending,
                             hideExplicit = options.hideExplicit,
                             hideVideoSongs = options.hideVideoSongs,
-                            songs = it.filterExplicit(options.hideExplicit)
-                                .filterVideoSongs(options.hideVideoSongs),
+                            songs = filtered,
                         )
                     }
                     .onStart {

@@ -7,6 +7,10 @@ package com.hdemirbassmusic.music.ui.component
 
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ScrollState
@@ -33,6 +37,10 @@ import com.hdemirbassmusic.music.R
 import com.hdemirbassmusic.music.ui.utils.isScrollingUp
 import dev.chrisbanes.haze.HazeState
 
+private val FabEaseOut = CubicBezierEasing(0f, 0f, 0.2f, 1f)
+private const val FabEnterMillis = 250
+private const val FabExitMillis = 200
+
 /** Pass the screen's scrolling [HazeState] for a frosted blur; null uses a flat fallback to avoid backdrop self-capture. */
 @Composable
 fun BoxScope.HideOnScrollFAB(
@@ -45,8 +53,8 @@ fun BoxScope.HideOnScrollFAB(
 ) {
     AnimatedVisibility(
         visible = visible && lazyListState.isScrollingUp(),
-        enter = slideInVertically { it },
-        exit = slideOutVertically { it },
+        enter = slideInVertically(tween(FabEnterMillis, easing = FabEaseOut)) { it } + fadeIn(tween(FabEnterMillis, easing = FabEaseOut)),
+        exit = slideOutVertically(tween(FabExitMillis, easing = FabEaseOut)) { it } + fadeOut(tween(FabExitMillis, easing = FabEaseOut)),
         modifier =
         Modifier
             .align(Alignment.BottomEnd)
@@ -97,8 +105,8 @@ fun BoxScope.HideOnScrollFAB(
 ) {
     AnimatedVisibility(
         visible = visible && lazyListState.isScrollingUp(),
-        enter = slideInVertically { it },
-        exit = slideOutVertically { it },
+        enter = slideInVertically(tween(FabEnterMillis, easing = FabEaseOut)) { it } + fadeIn(tween(FabEnterMillis, easing = FabEaseOut)),
+        exit = slideOutVertically(tween(FabExitMillis, easing = FabEaseOut)) { it } + fadeOut(tween(FabExitMillis, easing = FabEaseOut)),
         modifier =
         Modifier
             .align(Alignment.BottomEnd)
@@ -148,8 +156,8 @@ fun BoxScope.HideOnScrollFAB(
 ) {
     AnimatedVisibility(
         visible = visible && scrollState.isScrollingUp(),
-        enter = slideInVertically { it },
-        exit = slideOutVertically { it },
+        enter = slideInVertically(tween(FabEnterMillis, easing = FabEaseOut)) { it } + fadeIn(tween(FabEnterMillis, easing = FabEaseOut)),
+        exit = slideOutVertically(tween(FabExitMillis, easing = FabEaseOut)) { it } + fadeOut(tween(FabExitMillis, easing = FabEaseOut)),
         modifier =
         Modifier
             .align(Alignment.BottomEnd)
