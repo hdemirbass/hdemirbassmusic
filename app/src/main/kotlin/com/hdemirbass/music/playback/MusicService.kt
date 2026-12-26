@@ -417,7 +417,7 @@ class MusicService :
     private var cachedOffloadEnabled = false
     private var cachedSpatialAudio = false
     private var cachedVocalSuppression = 0f
-    @Volatile private var cachedPlayDuringCalls = false
+    @Volatile private var cachedPlayDuringCalls = true
 
     private var crossfade: CrossfadeController? = null
     private var trackAnalyzer: TrackAnalyzer? = null
@@ -1003,7 +1003,7 @@ class MusicService :
             }
 
         dataStore.data
-            .map { it[PlayDuringCallsKey] ?: false }
+            .map { it[PlayDuringCallsKey] ?: true }
             .distinctUntilChanged()
             .collectLatest(scope) { playDuringCalls ->
                 cachedPlayDuringCalls = playDuringCalls
@@ -1011,6 +1011,12 @@ class MusicService :
                     // Apply immediately: release held focus so a Play press during
                     // an already-active call mixes instead of being denied/paused.
                     audioResources.onPlayDuringCallsEnabled()
+                } else {
+                    // Toggled off mid-playback: drop the bypass's synthetic
+                    // "focus held" state so classic focus rules apply again
+                    // immediately — the next play request really requests focus,
+                    // and a call starting now pauses playback.
+                    audioResources.onPlayDuringCallsDisabled()
                 }
             }
     }
@@ -1662,6 +1668,20 @@ class MusicService :
             }
             audioFocusRequestOutstanding = false
             hasAudioFocus = true
+            pendingFocusStart = false
+        }
+
+        /**
+         * "Play during calls" was just switched off mid-playback: drop the bypass's
+         * synthetic focus-held state so classic focus rules apply again — the next
+         * play request performs a real focus request, and focus-loss events (a call
+         * starting) pause playback. No immediate re-request while a call may hold
+         * focus: that request would be denied and pause mid-call; the next
+         * play/pause cycle re-acquires.
+         */
+        fun onPlayDuringCallsDisabled() {
+            audioFocusRequestOutstanding = false
+            hasAudioFocus = false
             pendingFocusStart = false
         }
 

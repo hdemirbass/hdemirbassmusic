@@ -5,10 +5,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * "Play during calls" policy. Without it, requesting AUDIOFOCUS_GAIN mid-call is
- * denied/delayed immediately and MusicService pauses — playback died within
- * ~10ms of pressing Play during a WhatsApp/phone call. The default (setting off)
- * must keep the classic pause-on-call behavior.
+ * "Play during calls" policy. With it on (the built-in default), requesting
+ * AUDIOFOCUS_GAIN mid-call is denied/delayed immediately and MusicService
+ * pauses — playback died within ~10ms of pressing Play during a WhatsApp/phone
+ * call, so the request is bypassed and playback mixes with call audio. Turning
+ * the setting off restores the classic pause-on-call behavior.
  */
 class AudioFocusPolicyTest {
 
@@ -33,7 +34,7 @@ class AudioFocusPolicyTest {
     }
 
     @Test
-    fun `default behavior requests focus and obeys loss`() {
+    fun `setting off requests focus and obeys loss`() {
         assertTrue(
             focusPlaybackDecision(playDuringCalls = false) == FocusPlaybackDecision.REQUEST_FOCUS
         )

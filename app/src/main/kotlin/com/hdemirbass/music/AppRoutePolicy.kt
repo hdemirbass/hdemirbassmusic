@@ -84,5 +84,9 @@ internal object AppRoutePolicy {
         !route.startsWith("cache_playlist/") &&
         !route.startsWith("top_playlist/") &&
         !route.startsWith("browse/") &&
-        !route.startsWith("search/")
+        !route.startsWith("search/") &&
+        // Full-bleed story screen: hides the system bars and draws its header
+        // edge-to-edge, so the shared scroll-under top blur would smear content
+        // that must stay crisp. It keeps no top blur of its own.
+        route != "wrapped"
 }
