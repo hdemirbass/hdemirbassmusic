@@ -24,7 +24,7 @@ class PlaylistCoverPickerTest {
 
     @Test
     fun `playlist id is sanitized against path traversal`() {
-        assertEquals(".._LP_1", safePlaylistCoverId("../LP/1"))
+        assertEquals("___LP_1", safePlaylistCoverId("../LP/1"))
         assertEquals("playlist", safePlaylistCoverId(""))
         assertEquals("LPabc-1_2", safePlaylistCoverId("LPabc-1_2"))
     }

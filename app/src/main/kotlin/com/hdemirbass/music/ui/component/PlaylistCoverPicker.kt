@@ -10,6 +10,8 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.util.Log
+import android.widget.Toast
 import androidx.core.net.toUri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -25,7 +27,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
-import androidx.core.content.FileProvider
 import com.music.innertube.YouTube
 import com.hdemirbassmusic.music.R
 import com.hdemirbassmusic.music.constants.DarkModeKey
@@ -69,15 +70,39 @@ fun rememberPlaylistCoverPicker(
     // not lose the destination uri the crop result falls back to.
     var pendingCropDestUri by rememberSaveable { mutableStateOf<String?>(null) }
 
+    // Every failure path is loud: release-visible logcat, the caller's onError,
+    // and a Toast — so a missing onError or dead SnackbarHost can never swallow
+    // a failed cover save silently again.
+    fun failSavingCover() {
+        val message = context.getString(R.string.playlist_cover_save_failed)
+        Log.w("COVER_DEBUG", message)
+        onError(message)
+        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+    }
+
     val cropLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { res ->
+        Log.w("COVER_DEBUG", "Crop finished resultCode=${res.resultCode} pending=$pendingCropDestUri")
         if (res.resultCode == Activity.RESULT_OK) {
             val output = res.data?.let { UCrop.getOutput(it) }
                 ?: pendingCropDestUri?.let { runCatching { it.toUri() }.getOrNull() }
-            if (output != null) result.value = output
-        } else if (res.resultCode != Activity.RESULT_CANCELED) {
-            onError(context.getString(R.string.playlist_cover_save_failed))
+            if (output != null) {
+                result.value = output
+            } else {
+                // RESULT_OK without an output uri must never fall through silently.
+                failSavingCover()
+            }
+        } else {
+            val cropError = res.data?.let { UCrop.getError(it) }
+            if (cropError != null) {
+                Log.w("COVER_DEBUG", "UCrop failed: ${cropError.message}")
+            }
+            // Plain RESULT_CANCELED (user backed out) stays silent; a UCrop error
+            // or any other failure result is surfaced.
+            if (cropError != null || res.resultCode != Activity.RESULT_CANCELED) {
+                failSavingCover()
+            }
         }
     }
 
@@ -86,7 +111,9 @@ fun rememberPlaylistCoverPicker(
     ) { uri ->
         uri?.let { sourceUri ->
             val destFile = File(context.cacheDir, "playlist_cover_crop_${System.currentTimeMillis()}.jpg")
-            val destUri = FileProvider.getUriForFile(context, "${context.packageName}.FileProvider", destFile)
+            // App-private cacheDir: UCropActivity runs in this process, so a plain
+            // file:// destination skips FileProvider write/grant behavior entirely.
+            val destUri = destFile.toUri()
             pendingCropDestUri = destUri.toString()
             val options = UCrop.Options().apply {
                 setCompressionFormat(Bitmap.CompressFormat.JPEG)
@@ -114,13 +141,13 @@ fun rememberPlaylistCoverPicker(
         withContext(Dispatchers.IO) {
             val localUri = persistPlaylistCover(context, uri, playlistId)
             if (localUri == null) {
-                withContext(Dispatchers.Main) { onError(context.getString(R.string.playlist_cover_save_failed)) }
+                withContext(Dispatchers.Main) { failSavingCover() }
                 return@withContext
             }
             val updated = playlistCommands.updatePlaylistThumbnail(playlistId, localUri.toString())
             if (!updated) {
                 Timber.w("Playlist cover saved to disk but playlist $playlistId no longer exists")
-                withContext(Dispatchers.Main) { onError(context.getString(R.string.playlist_cover_save_failed)) }
+                withContext(Dispatchers.Main) { failSavingCover() }
                 return@withContext
             }
 
@@ -192,6 +219,7 @@ internal fun persistPlaylistCover(
             true
         } ?: false
         if (!copied || tmp.length() == 0L) {
+            Log.w("COVER_DEBUG", "Persist playlist cover: no data copied from $src")
             tmp.delete()
             return null
         }
