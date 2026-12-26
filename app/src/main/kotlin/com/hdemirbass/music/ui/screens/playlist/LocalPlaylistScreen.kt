@@ -254,6 +254,22 @@ fun LocalPlaylistScreen(
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
+    // Hoisted to the screen root on purpose: LocalPlaylistHeader sits in a
+    // LazyColumn item (key "playlist_header"), and a launcher registered
+    // inside a lazy item is disposed when the item leaves composition
+    // (scroll/recycle/re-key, or the playlistDetail?.let gate re-emitting) --
+    // AndroidX then silently drops the pending pick/crop result. The screen
+    // root stays composed for the whole visit, so both launchers survive
+    // while the photo picker and UCropActivity are in front.
+    val launchCoverPicker = rememberPlaylistCoverPicker(
+        playlistId = playlistDetail?.id.orEmpty(),
+        browseId = playlistDetail?.browseId,
+        isEditable = playlistDetail?.isEditable == true,
+        onError = { message ->
+            coroutineScope.launch { snackbarHostState.showSnackbar(message) }
+        },
+    )
+
     var isSearching by rememberSaveable { mutableStateOf(false) }
 
     var query by rememberSaveable(stateSaver = TextFieldValue.Saver) {
@@ -537,7 +553,10 @@ fun LocalPlaylistScreen(
         com.hdemirbassmusic.music.ui.utils.pendingSharedArtworkThumbFor(viewModel.playlistId),
         null,
     )
-    val bgHeroUrl = instantLocalThumb ?: heroUrl
+    // Once the debounced live hero exists it wins over the instant seed: the seed
+    // is the tile's url at navigation time, so after a cover pick it would keep
+    // tinting/blurring the background with the old cover for the whole visit.
+    val bgHeroUrl = heroUrl ?: instantLocalThumb
     val localChrome = com.hdemirbassmusic.music.ui.component.rememberDetailChromeEntrance(iconCount = 1)
 
     val appearance = com.hdemirbassmusic.music.ui.component.rememberPlaylistAppearance(bgHeroUrl, localPlaylistSeed(viewModel.playlistId))
@@ -605,6 +624,7 @@ fun LocalPlaylistScreen(
                         onModifyWithAi = { showAiModifyDialog = true },
                         onStartSearch = { isSearching = true },
                         snackbarHostState = snackbarHostState,
+                        launchCoverPicker = launchCoverPicker,
                         heroScale = heroZoom.scale,
                         hazeState = hazeState,
                         scrollBlurProgress = rememberHeroTopBlur(lazyListState),
@@ -982,6 +1002,7 @@ fun LocalPlaylistHeader(
     onModifyWithAi: () -> Unit,
     onStartSearch: () -> Unit,
     snackbarHostState: SnackbarHostState,
+    launchCoverPicker: () -> Unit,
     modifier: Modifier,
     heroScale: Float = 1f,
     hazeState: HazeState? = null,
@@ -1001,13 +1022,14 @@ fun LocalPlaylistHeader(
     val downloadUtil = LocalDownloadUtil.current.get()
     val downloads by downloadUtil.downloads.collectAsStateWithLifecycle()
     val downloadState = remember(songs, downloads) { combinedDownloadState(songs, downloads) { it.song.id } }
-    val launchCoverPicker = rememberPlaylistCoverPicker(
-        playlistId = detail.id,
-        browseId = detail.browseId,
-        isEditable = detail.isEditable,
-        onError = { message -> scope.launch { snackbarHostState.showSnackbar(message) } },
-    )
-    val artwork = com.hdemirbassmusic.music.ui.utils.pendingSharedArtworkThumbFor(detail.id) ?: detail.artworkUrls.firstOrNull()
+    // launchCoverPicker is hoisted to LocalPlaylistScreen (see there) so its
+    // activity-result registrations survive this header leaving the
+    // LazyColumn item's composition while the picker/UCrop are open.
+    // The live (DB-observed) artwork wins over the tapped tile's registration:
+    // after a cover pick the tile seed still holds the old url, and preferring
+    // it kept the previous cover on screen for the whole visit.
+    val artwork = detail.artworkUrls.firstOrNull()
+        ?: com.hdemirbassmusic.music.ui.utils.pendingSharedArtworkThumbFor(detail.id)
     val appearance = com.hdemirbassmusic.music.ui.component.rememberPlaylistAppearance(artwork)
     val duration = remember(songs) { songs.fastSumBy { it.song.song.duration } }
     val count = if (detail.songCount == 0) detail.remoteSongCount ?: 0 else detail.songCount

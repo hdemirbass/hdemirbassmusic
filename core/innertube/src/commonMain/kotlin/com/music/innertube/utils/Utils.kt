@@ -3,75 +3,137 @@ package com.music.innertube.utils
 import com.music.innertube.YouTube
 import com.music.innertube.pages.LibraryPage
 import com.music.innertube.pages.PlaylistPage
+import kotlinx.coroutines.CancellationException
 
-suspend fun Result<PlaylistPage>.completedPlaylist(): Result<PlaylistPage> = runCatching {
-    val page = getOrThrow()
-    val songs = page.songs.toMutableList()
-    var continuation = page.songsContinuation
-    val seenContinuations = mutableSetOf<String>()
-    var requestCount = 0
-    val maxRequests = 50
-    var consecutiveEmptyResponses = 0
-    
-    while (continuation != null && requestCount < maxRequests) {
-        if (continuation in seenContinuations) {
-            break
+/** Thrown when a paginated fetch stopped before the remote list was exhausted. */
+class IncompletePaginationException(message: String) : IllegalStateException(message)
+
+/**
+ * Walks every continuation page. With [requireComplete] (sync callers that treat the
+ * result as authoritative and prune local state absent from it) a failed continuation,
+ * a repeated continuation, or hitting the page cap becomes a failure instead of a
+ * silently truncated page masquerading as the full list. Browsing callers keep the
+ * best-effort partial result.
+ */
+suspend fun Result<PlaylistPage>.completedPlaylist(
+    requireComplete: Boolean = false,
+): Result<PlaylistPage> {
+    try {
+        val page = getOrThrow()
+        val songs = page.songs.toMutableList()
+        var continuation = page.songsContinuation
+        val seenContinuations = mutableSetOf<String>()
+        var requestCount = 0
+        val maxRequests = 50
+        var consecutiveEmptyResponses = 0
+
+        while (continuation != null && requestCount < maxRequests) {
+            if (continuation in seenContinuations) {
+                if (requireComplete) {
+                    throw IncompletePaginationException("Playlist continuation looped at request $requestCount")
+                }
+                break
+            }
+            seenContinuations.add(continuation)
+            requestCount++
+
+            val continuationResult = YouTube.playlistContinuation(continuation)
+            val continuationPage = continuationResult.getOrNull()
+            if (continuationPage == null) {
+                if (requireComplete) {
+                    throw IncompletePaginationException(
+                        "Playlist continuation failed at request $requestCount: ${continuationResult.exceptionOrNull()?.message}"
+                    )
+                }
+                break
+            }
+
+            if (continuationPage.songs.isEmpty()) {
+                consecutiveEmptyResponses++
+                if (consecutiveEmptyResponses >= 2) break
+            } else {
+                consecutiveEmptyResponses = 0
+                songs += continuationPage.songs
+            }
+
+            continuation = continuationPage.continuation
         }
-        seenContinuations.add(continuation)
-        requestCount++
-        
-        val continuationPage = YouTube.playlistContinuation(continuation).getOrNull() ?: break
-        
-        if (continuationPage.songs.isEmpty()) {
-            consecutiveEmptyResponses++
-            if (consecutiveEmptyResponses >= 2) break
-        } else {
-            consecutiveEmptyResponses = 0
-            songs += continuationPage.songs
+        if (requireComplete && continuation != null && requestCount >= maxRequests) {
+            throw IncompletePaginationException("Playlist pagination exceeded $maxRequests pages")
         }
-        
-        continuation = continuationPage.continuation
+        return Result.success(
+            PlaylistPage(
+                playlist = page.playlist,
+                songs = songs,
+                songsContinuation = null,
+                continuation = page.continuation
+            )
+        )
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        return Result.failure(e)
     }
-    PlaylistPage(
-        playlist = page.playlist,
-        songs = songs,
-        songsContinuation = null,
-        continuation = page.continuation
-    )
 }
 
-suspend fun Result<LibraryPage>.completedLibrary(): Result<LibraryPage> = runCatching {
-    val page = getOrThrow()
-    val items = page.items.toMutableList()
-    var continuation = page.continuation
-    val seenContinuations = mutableSetOf<String>()
-    var requestCount = 0
-    val maxRequests = 50
-    var consecutiveEmptyResponses = 0
-    
-    while (continuation != null && requestCount < maxRequests) {
-        if (continuation in seenContinuations) {
-            break
+/** See [completedPlaylist] for the [requireComplete] contract. */
+suspend fun Result<LibraryPage>.completedLibrary(
+    requireComplete: Boolean = false,
+): Result<LibraryPage> {
+    try {
+        val page = getOrThrow()
+        val items = page.items.toMutableList()
+        var continuation = page.continuation
+        val seenContinuations = mutableSetOf<String>()
+        var requestCount = 0
+        val maxRequests = 50
+        var consecutiveEmptyResponses = 0
+
+        while (continuation != null && requestCount < maxRequests) {
+            if (continuation in seenContinuations) {
+                if (requireComplete) {
+                    throw IncompletePaginationException("Library continuation looped at request $requestCount")
+                }
+                break
+            }
+            seenContinuations.add(continuation)
+            requestCount++
+
+            val continuationResult = YouTube.libraryContinuation(continuation)
+            val continuationPage = continuationResult.getOrNull()
+            if (continuationPage == null) {
+                if (requireComplete) {
+                    throw IncompletePaginationException(
+                        "Library continuation failed at request $requestCount: ${continuationResult.exceptionOrNull()?.message}"
+                    )
+                }
+                break
+            }
+
+            if (continuationPage.items.isEmpty()) {
+                consecutiveEmptyResponses++
+                if (consecutiveEmptyResponses >= 2) break
+            } else {
+                consecutiveEmptyResponses = 0
+                items += continuationPage.items
+            }
+
+            continuation = continuationPage.continuation
         }
-        seenContinuations.add(continuation)
-        requestCount++
-        
-        val continuationPage = YouTube.libraryContinuation(continuation).getOrNull() ?: break
-        
-        if (continuationPage.items.isEmpty()) {
-            consecutiveEmptyResponses++
-            if (consecutiveEmptyResponses >= 2) break
-        } else {
-            consecutiveEmptyResponses = 0
-            items += continuationPage.items
+        if (requireComplete && continuation != null && requestCount >= maxRequests) {
+            throw IncompletePaginationException("Library pagination exceeded $maxRequests pages")
         }
-        
-        continuation = continuationPage.continuation
+        return Result.success(
+            LibraryPage(
+                items = items,
+                continuation = null
+            )
+        )
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        return Result.failure(e)
     }
-    LibraryPage(
-        items = items,
-        continuation = null
-    )
 }
 
 fun ByteArray.toHex(): String = joinToString(separator = "") { byte ->

@@ -5,7 +5,9 @@ import com.music.innertube.pages.PlaylistPage
 
 /** Preserves the original Android source API while common callers use distinct names. */
 @JvmName("completedPlaylist")
-suspend fun Result<PlaylistPage>.completed(): Result<PlaylistPage> = completedPlaylist()
+suspend fun Result<PlaylistPage>.completed(requireComplete: Boolean = false): Result<PlaylistPage> =
+    completedPlaylist(requireComplete = requireComplete)
 
 @JvmName("completedLibrary")
-suspend fun Result<LibraryPage>.completed(): Result<LibraryPage> = completedLibrary()
+suspend fun Result<LibraryPage>.completed(requireComplete: Boolean = false): Result<LibraryPage> =
+    completedLibrary(requireComplete = requireComplete)

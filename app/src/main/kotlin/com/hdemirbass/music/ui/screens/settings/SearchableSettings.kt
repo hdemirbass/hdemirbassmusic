@@ -119,6 +119,7 @@ fun getAllSearchableSettings(): List<SearchableSetting> {
         SearchableSetting(stringResource(R.string.disable_load_more_when_repeat_all), null, "Playback & audio", "settings/player/advanced"),
         SearchableSetting(stringResource(R.string.persistent_queue), null, "Playback & audio", "settings/player"),
         SearchableSetting(stringResource(R.string.pause_music_when_media_is_muted), null, "Playback & audio", "settings/player"),
+        SearchableSetting(stringResource(R.string.play_during_calls), stringResource(R.string.play_during_calls_desc), "Playback & audio", "settings/player", keywords = "call whatsapp phone audio focus ignore mix during call voip"),
         SearchableSetting(stringResource(R.string.resume_on_bluetooth_connect), null, "Playback & audio", "settings/player"),
         SearchableSetting(stringResource(R.string.stop_music_on_task_clear), null, "Playback & audio", "settings/player/advanced"),
         SearchableSetting(stringResource(R.string.keep_screen_on_when_player_is_expanded), null, "Playback & audio", "settings/player"),

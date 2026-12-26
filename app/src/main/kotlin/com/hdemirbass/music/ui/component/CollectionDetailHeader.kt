@@ -121,7 +121,11 @@ fun CollectionDetailHeader(
                             .background(foreground.copy(alpha = .12f)),
                         contentAlignment = Alignment.Center,
                     ) {
-                        val seeded = SharedArtworkSeedImage(Modifier.fillMaxSize(), ContentScale.Crop)
+                        // Seed only while the morph source still matches the live
+                        // artwork; a changed cover must load fresh, not keep the seed.
+                        val seeded = SharedArtworkSeedImage(
+                            Modifier.fillMaxSize(), ContentScale.Crop, expectedUrl = artwork,
+                        )
                         if (artwork.isNullOrBlank() || artworkFailed) {
                             SymbolIcon(sf("music.note.list"), null, tint = foreground.copy(alpha = .5f), size = 72.dp)
                         } else if (!seeded) {
