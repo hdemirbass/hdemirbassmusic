@@ -14,19 +14,21 @@ The repository is a Gradle multi-module Android project. Current modules are:
 | Module | Responsibility |
 | --- | --- |
 | `app/` | Android application, app navigation, screens, ViewModels, playback service, persistence, settings, and feature wiring. |
-| `hig/` | Shared Cupertino-style controls, theme primitives, accessibility helpers, and glass/backdrop utilities. |
-| `innertube/` | YouTube Music / InnerTube client and related models. |
-| `lyrics/` | Lyrics providers, parsing, and presentation support. |
+| `core/hig/` | Shared Cupertino-style controls, theme primitives, accessibility helpers, and glass/backdrop utilities. |
+| `core/innertube/` | YouTube Music / InnerTube client and related models. |
+| `core/design-system/` | Shared design tokens, fonts, motion, and iOS-style UI primitives. |
+| `feature/` | Per-feature Gradle modules with domain, data, and presentation layers: account, canvas, catalog, history, library, listen-together, lyrics, modules, network-storage, playback, and search. |
 | `canvas/` | Animated canvas and catalog-related functionality. |
 | `artwork/` | Artwork loading, caching, and presentation support. |
 | `spotify/` | Spotify authentication and import integration. |
 | `integrations/` | External integrations such as Discord and music recognition. |
 | `network-storage/` | Network music storage, including SMB and WebDAV support. |
 | `spine/` | Add-on module hosting and lifecycle. |
+| `clients/kmp/` | Kotlin Multiplatform shared clients, built by its own Gradle build. |
 
 `listen-together-server/` is a separate server component. Keep Android changes out of it unless the task requires coordinated server behavior.
 
-Before placing code, inspect the current module and neighboring implementation. The codebase is the source of truth when a generic bundled skill suggests a different setup. The KMP migration has selected Koin for dependency injection across Android and the new clients. Move the existing Hilt graph incrementally with each feature migration; do not add Hilt bindings for features already migrated to Koin. Do not migrate a feature to a new architecture as part of an unrelated change.
+Before placing code, inspect the current module and neighboring implementation. The codebase is the source of truth when a generic bundled skill suggests a different setup. The KMP migration has selected Koin for dependency injection across Android and the new clients, and the repository has no Hilt or Dagger graph; do not add Hilt bindings — define Koin modules for new features and for features still being migrated. Do not migrate a feature to a new architecture as part of an unrelated change.
 
 ## Contribution owner and scope
 
@@ -71,7 +73,7 @@ Do not create a module for a handful of files, a single screen, or organization 
 
 ## UI, HIG, and glass surfaces
 
-- Follow hdemirbassmusic's HIG and existing design language. Look at `hig/`, nearby screens, themes, and existing shared components before designing a control.
+- Follow hdemirbassmusic's HIG and existing design language. Look at `core/hig/`, nearby screens, themes, and existing shared components before designing a control.
 - Do not build new UI with Material Design components or Material theming. Use the project’s Cupertino-style and custom hdemirbassmusic components. Existing non-visual AndroidX/Compose infrastructure is fine where the project already uses it.
 - For a popup menu, inspect `CupertinoDropdownMenu` and current glass menu patterns. For a bottom sheet, inspect `CupertinoModalBottomSheet` and existing hdemirbassmusic sheet implementations. Use the glass surface that samples the correct nearby backdrop; do not approximate it with a plain translucent fill when an established glass component applies.
 - Use the correct backdrop source and surface scope. A glass surface should sample the content behind its intended visual region, remain legible over changing artwork, and avoid stacking translucent glass surfaces in a way that destroys contrast.
@@ -80,7 +82,7 @@ Do not create a module for a handful of files, a single screen, or organization 
 
 ## Motion and micro-interactions
 
-Use [`contributor/skills/hdemirbassmusic-android-motion/SKILL.md`](contributor/skills/hdemirbassmusic-android-motion/SKILL.md) for every UI feature that changes or adds interactive behavior. New interactive controls should provide concise micro-feedback when it helps users understand press, selection, progress, success, or dismissal. Motion must serve feedback or spatial understanding; do not animate every element just to add movement.
+Use [`contributor/skills/hdemirbass-android-motion/SKILL.md`](contributor/skills/hdemirbass-android-motion/SKILL.md) for every UI feature that changes or adds interactive behavior. New interactive controls should provide concise micro-feedback when it helps users understand press, selection, progress, success, or dismissal. Motion must serve feedback or spatial understanding; do not animate every element just to add movement.
 
 Use Compose animation APIs and the project's existing motion primitives. Keep transitions interruptible, brief, and consistent with the gesture. Prefer animating draw/layer properties where that avoids per-frame recomposition. Respect Android's animator duration scale and avoid motion that impairs readability, playback controls, or accessibility. Test motion on a real device or emulator when possible, including reduced/disabled animation settings.
 
@@ -124,7 +126,7 @@ Before reporting completion:
 
 ## Requirement discovery before implementation
 
-For a substantial feature, broad redesign, or ambiguous UX/architecture request, automatically use [hdemirbassmusic Grill Me](contributor/skills/hdemirbassmusic-grill-me/SKILL.md) before making dependent implementation choices. Inspect the repo first and ask one focused question at a time only when the answer materially changes behavior, architecture, safety, privacy, licensing, or scope. Include a recommended answer. Do not ask questions the codebase can answer, and do not slow down clear low-risk work with unnecessary grilling. If an answer is required, pause only the dependent work and continue independent discovery.
+For a substantial feature, broad redesign, or ambiguous UX/architecture request, automatically use [hdemirbassmusic Grill Me](contributor/skills/hdemirbass-grill-me/SKILL.md) before making dependent implementation choices. Inspect the repo first and ask one focused question at a time only when the answer materially changes behavior, architecture, safety, privacy, licensing, or scope. Include a recommended answer. Do not ask questions the codebase can answer, and do not slow down clear low-risk work with unnecessary grilling. If an answer is required, pause only the dependent work and continue independent discovery.
 
 ## Bundled skills
 
@@ -132,7 +134,7 @@ The complete skill folders are checked into [`contributor/skills/`](contributor/
 
 ### Clarifying requirements and modeling decisions
 
-- [hdemirbassmusic Grill Me](contributor/skills/hdemirbassmusic-grill-me/SKILL.md) — automatically clarify consequential unknowns before substantial implementations.
+- [hdemirbassmusic Grill Me](contributor/skills/hdemirbass-grill-me/SKILL.md) — automatically clarify consequential unknowns before substantial implementations.
 - [Grill Me](contributor/skills/grill-me/SKILL.md) and [Grilling](contributor/skills/grilling/SKILL.md) — interview approach; ask one question at a time and recommend an answer.
 - [Grill with Docs](contributor/skills/grill-with-docs/SKILL.md) — optional decision docs when requested; do not recreate `docs/` unless asked.
 - [Domain modeling](contributor/skills/domain-modeling/SKILL.md) and [Decision mapping](contributor/skills/decision-mapping/SKILL.md) — model complex domains and dependencies between product choices.
@@ -151,7 +153,7 @@ The complete skill folders are checked into [`contributor/skills/`](contributor/
 
 ### Animation and interaction design
 
-- [hdemirbassmusic Android motion](contributor/skills/hdemirbassmusic-android-motion/SKILL.md) — required motion rules for Compose UI in this project.
+- [hdemirbassmusic Android motion](contributor/skills/hdemirbass-android-motion/SKILL.md) — required motion rules for Compose UI in this project.
 - [Animate](contributor/skills/animate/SKILL.md) — web animation implementation; use its reasoning only, not its web code, for Android.
 - [Animate Expo](contributor/skills/animate-expo/SKILL.md) — React Native and Expo only; not an implementation guide for Compose.
 - [Animation vocabulary](contributor/skills/animation-vocabulary/SKILL.md) — motion terminology.
