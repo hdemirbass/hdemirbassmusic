@@ -63,23 +63,25 @@ hdemirbassmusic supports Android 8.0 (API 26) and later. Install APKs only from 
 
 ## Project structure
 
-hdemirbassmusic is a Gradle multi-module Android project. Keep code in the module that owns the capability, and use its existing public APIs when another module needs it.
+hdemirbassmusic is a Gradle multi-module Android project, with Kotlin Multiplatform library modules under `core/` and `feature/`. Keep code in the module that owns the capability, and use its existing public APIs when another module needs it.
 
 | Path | Responsibility |
 | --- | --- |
 | `app/` | Android application, screens, ViewModels, navigation, playback service, persistence, and app wiring. |
-| `hig/` | Shared Cupertino-style controls, theme primitives, accessibility helpers, and glass utilities. |
-| `innertube/` | InnerTube client and related models. |
-| `lyrics/` | Lyrics providers, parsing, and lyrics support. |
+| `core/hig/` | Shared Cupertino-style controls, theme primitives, accessibility helpers, and glass utilities. |
+| `core/innertube/` | InnerTube client and related models. |
+| `core/design-system/` | Shared design tokens, fonts, motion, and iOS-style UI primitives. |
+| `feature/` | Per-feature Gradle modules with domain, data, and presentation layers: account, canvas, catalog, history, library, listen-together, lyrics, modules, network-storage, playback, and search. |
 | `canvas/` | Animated canvas and catalog features. |
 | `artwork/` | Artwork loading, caching, and transitions. |
 | `spotify/` | Spotify authentication and playlist import. |
 | `integrations/` | Discord, Last.fm, music recognition, and related integrations. |
 | `network-storage/` | SMB and WebDAV music sources. |
 | `spine/` | Add-on module hosting and lifecycle. |
+| `clients/kmp/` | Kotlin Multiplatform shared clients, built by its own Gradle build. |
 | `listen-together-server/` | Server component for Listen Together. |
 
-The Android app uses Jetpack Compose for UI, Media3 for playback, Room for the local library, and DataStore for preferences. App modules are wired through the existing Hilt setup.
+The Android app uses Jetpack Compose for UI, Media3 for playback, Room for the local library, and DataStore for preferences. App modules are wired through Koin for dependency injection.
 
 ## Build locally
 
