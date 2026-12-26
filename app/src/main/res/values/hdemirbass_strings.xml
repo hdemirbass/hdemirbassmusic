@@ -499,6 +499,8 @@
     <string name="scrobble_delay_minutes">Scrobble delay minutes</string>
     <string name="hide_video_songs">Hide video songs</string>
     <string name="hide_youtube_shorts">Hide YouTube Shorts</string>
+    <string name="show_yt_music_in_library_songs">YouTube Music in Library</string>
+    <string name="show_yt_music_in_library_songs_desc">Show YouTube Music library tracks in Library → Songs. Local-only mode overrides this.</string>
     <string name="data_saver_mode">Data Saver Mode (Beta)</string>
     <string name="data_saver_mode_desc">Hide video-only songs, disable lyrics, canvas, and artist background videos, and force lower audio quality to save data.</string>
 

@@ -242,7 +242,7 @@ fun NavGraphBuilder.navigationBuilder(
             },
         ),
         enterTransition = {
-            fadeIn(Motion.push()) + slideInHorizontally(Motion.push()) { it / 3 }
+            fadeIn(Motion.push()) + slideInHorizontally(Motion.push()) { it }
         },
         exitTransition = {
             if (targetState.destination.route?.startsWith("search/") == true) {
@@ -259,7 +259,7 @@ fun NavGraphBuilder.navigationBuilder(
             }
         },
         popExitTransition = {
-            fadeOut(Motion.appearExit())
+            fadeOut(Motion.push()) + slideOutHorizontally(Motion.push()) { it }
         },
     ) {
         com.hdemirbassmusic.music.ui.theme.ForcedDarkScope { OnlineSearchResult(navController) }

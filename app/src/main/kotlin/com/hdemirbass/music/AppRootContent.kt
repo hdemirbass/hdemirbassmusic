@@ -510,8 +510,13 @@ internal fun AppRootContent(
             // Reserve space only while the floating bar and its player accessory are visible.
             // Search keeps the accessory until the keyboard replaces the bar.
 
+            // Gate the accessory on the animated nav bar height: when the bar
+            // is fully hidden (Settings, navigation transitions), the accessory
+            // is not composed, avoiding liquidGlass backdrop capture while the
+            // Home screen is still sliding in behind the pop transition.
             val hasDockedPlayerAccessory =
                 playerMediaMetadata != null && !showRail && shouldShowNavigationBar &&
+                    navigationBarHeight > 0.dp &&
                     (!inSearchScreen || !searchKeyboardActive)
 
             // Record the backdrop only when a visible component or expanded player needs it.

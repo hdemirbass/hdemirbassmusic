@@ -192,7 +192,7 @@ object SettingsHubs {
                 "Content",
                 listOf(
                     SettingsLink("Region & filters", R.drawable.language, { systemBlue }, route("settings/content"),
-                        "Language, country, explicit, Shorts, data saver", "language country explicit shorts data saver video"),
+                        "Language, country, explicit, Shorts, data saver, YouTube Music", "language country explicit shorts data saver video youtube music library songs"),
                     SettingsLink("Artist pages & home", R.drawable.music_note, { systemPink }, route("settings/content/advanced"),
                         "Artist videos, quick picks, chart length", "artist background video quick picks"),
                 ),
