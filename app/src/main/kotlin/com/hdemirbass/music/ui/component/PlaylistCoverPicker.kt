@@ -109,6 +109,7 @@ fun rememberPlaylistCoverPicker(
     val pickLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
     ) { uri ->
+        Log.w("COVER_DEBUG", "Photo picker returned uri=$uri")
         uri?.let { sourceUri ->
             val destFile = File(context.cacheDir, "playlist_cover_crop_${System.currentTimeMillis()}.jpg")
             // App-private cacheDir: UCropActivity runs in this process, so a plain
@@ -132,12 +133,14 @@ fun rememberPlaylistCoverPicker(
                 .getIntent(context)
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             intent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            Log.w("COVER_DEBUG", "Launching UCrop dest=$destUri")
             cropLauncher.launch(intent)
         }
     }
 
     LaunchedEffect(result.value) {
         val uri = result.value ?: return@LaunchedEffect
+        Log.w("COVER_DEBUG", "Persisting cropped cover uri=$uri playlistId=$playlistId")
         withContext(Dispatchers.IO) {
             val localUri = persistPlaylistCover(context, uri, playlistId)
             if (localUri == null) {
@@ -145,6 +148,7 @@ fun rememberPlaylistCoverPicker(
                 return@withContext
             }
             val updated = playlistCommands.updatePlaylistThumbnail(playlistId, localUri.toString())
+            Log.w("COVER_DEBUG", "DB thumbnail update result=$updated playlistId=$playlistId")
             if (!updated) {
                 Timber.w("Playlist cover saved to disk but playlist $playlistId no longer exists")
                 withContext(Dispatchers.Main) { failSavingCover() }
@@ -173,6 +177,7 @@ fun rememberPlaylistCoverPicker(
     }
 
     return {
+        Log.w("COVER_DEBUG", "Cover picker tapped playlistId=$playlistId")
         pickLauncher.launch(
             PickVisualMediaRequest(mediaType = ActivityResultContracts.PickVisualMedia.ImageOnly)
         )
