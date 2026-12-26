@@ -113,7 +113,7 @@ fun PlayerSettings(
     )
     val (playDuringCalls, onPlayDuringCallsChange) = rememberPreference(
         PlayDuringCallsKey,
-        defaultValue = false
+        defaultValue = true
     )
     val (resumeOnBluetoothConnect, onResumeOnBluetoothConnectChange) = rememberPreference(
         ResumeOnBluetoothConnectKey,

@@ -465,8 +465,13 @@ internal fun AppRootContent(
             var topNavMenuOpen by remember { mutableStateOf(false) }
             LaunchedEffect(currentRoute) { topNavMenuOpen = false }
             // A spring overshoots past its target; an inset below zero would be negative padding.
+            // The inset feeds only rail layout (every read below is showRail-guarded), so on
+            // phones keep it parked at zero: an animated value here would tick on every frame
+            // of a navigation transition and re-key the shared player-aware window insets
+            // (~164 consumers) on each one.
             val sideBarContentInsetRaw by animateDpAsState(
                 targetValue = when {
+                    !showRail -> 0.dp
                     topNavigation && !topNavMenuOpen -> 0.dp
                     isSettingsRoute -> 0.dp
                     sideBarCollapsed && !topNavigation -> SideBarCollapsedWidth + SideBarMargin * 2
@@ -514,10 +519,21 @@ internal fun AppRootContent(
             // is fully hidden (Settings, navigation transitions), the accessory
             // is not composed, avoiding liquidGlass backdrop capture while the
             // Home screen is still sliding in behind the pop transition.
-            val hasDockedPlayerAccessory =
-                playerMediaMetadata != null && !showRail && shouldShowNavigationBar &&
-                    navigationBarHeight > 0.dp &&
-                    (!inSearchScreen || !searchKeyboardActive)
+            //
+            // Derived, with the route-driven booleans as remember keys: the
+            // animated height is read inside the calculation, not in
+            // composition, so the bar's spring cannot re-run this whole scope
+            // (Scaffold, top-bar wiring, NavHost lambdas) on every frame while
+            // returning from Settings. The boolean flips once, so downstream
+            // invalidation is a single frame and the pill rides the bar's
+            // draw-phase translationY without recomposition churn.
+            val hasDockedPlayerAccessory by remember(showRail, shouldShowNavigationBar) {
+                derivedStateOf {
+                    playerMediaMetadata != null && !showRail && shouldShowNavigationBar &&
+                        navigationBarHeight > 0.dp &&
+                        (!inSearchScreen || !searchKeyboardActive)
+                }
+            }
 
             // Record the backdrop only when a visible component or expanded player needs it.
             // isCollapsed changes only when opening or closing, unlike per-frame progress.

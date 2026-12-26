@@ -40,8 +40,8 @@ fun isCallAudioMode(audioMode: Int): Boolean =
     audioMode == MODE_IN_CALL || audioMode == MODE_IN_COMMUNICATION
 
 /**
- * Whether entering a call mode should pause playback on its own. Off by default:
- * when "Play during calls" is disabled a call pauses music (focus loss does this
+ * Whether entering a call mode should pause playback on its own. Only when the
+ * user turns "Play during calls" off: calls pause music (focus loss does this
  * on stock Android; this covers OEMs that only switch the audio mode).
  */
 fun shouldPauseForCallMode(playDuringCalls: Boolean, playWhenReady: Boolean, audioMode: Int): Boolean =
