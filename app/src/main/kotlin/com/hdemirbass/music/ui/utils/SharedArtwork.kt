@@ -125,6 +125,7 @@ fun selectedArtworkImage(): Image? {
 }
 
 /** Url of the artwork selected for the running morph, if any. */
+@Composable
 fun selectedArtworkUrl(): String? {
     val id = LocalMorphArtworkId.current ?: return null
     return LocalNavigationArtwork.current?.selected?.takeIf { it.id == id }?.url
