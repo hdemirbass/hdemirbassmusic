@@ -51,6 +51,7 @@ import com.hdemirbassmusic.music.LocalSyncUtils
 import com.hdemirbassmusic.music.R
 import com.hdemirbassmusic.music.db.entities.PlaylistSongMap
 import com.hdemirbassmusic.music.db.entities.Song
+import com.hdemirbassmusic.music.db.entities.SongEntity
 import com.hdemirbassmusic.music.extensions.toMediaItem
 import com.hdemirbassmusic.music.models.MediaMetadata
 import com.hdemirbassmusic.music.models.toMediaMetadata
@@ -652,13 +653,17 @@ fun SelectionMediaMetadataMenu(
                             },
                             onClick = {
                                 database.query {
-                                    if (allLiked) {
-                                        songSelection.forEach { song ->
-                                            update(song.toSongEntity().toggleLike())
-                                        }
-                                    } else {
-                                        songSelection.filter { !it.liked }.forEach { song ->
-                                            update(song.toSongEntity().toggleLike())
+                                    // Toggle the stored row when there is one: writing a fresh
+                                    // toSongEntity() here reset every other column (download
+                                    // state, play time, library membership) to defaults.
+                                    songSelection.forEach { song ->
+                                        val existing = getSongByIdBlocking(song.id)?.song
+                                        if (existing != null) {
+                                            if (allLiked || !existing.liked) {
+                                                update(existing.toggleLike())
+                                            }
+                                        } else if (!allLiked && !song.liked) {
+                                            insert(song, SongEntity::toggleLike)
                                         }
                                     }
                                 }

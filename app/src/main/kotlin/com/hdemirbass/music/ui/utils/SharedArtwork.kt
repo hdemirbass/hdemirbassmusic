@@ -124,8 +124,25 @@ fun selectedArtworkImage(): Image? {
     return LocalNavigationArtwork.current?.selected?.takeIf { it.id == id }?.image
 }
 
+/** Url of the artwork selected for the running morph, if any. */
+fun selectedArtworkUrl(): String? {
+    val id = LocalMorphArtworkId.current ?: return null
+    return LocalNavigationArtwork.current?.selected?.takeIf { it.id == id }?.url
+}
+
+/**
+ * Draws the tapped tile's already-decoded bitmap as the destination seed.
+ * When [expectedUrl] is given, the seed is only reused while the morph source
+ * still points at that url — if the destination's live artwork has since
+ * changed (e.g. a freshly picked playlist cover), the stale seed is rejected
+ * so the real artwork loads instead of the old image for the screen's lifetime.
+ */
 @Composable
-fun SharedArtworkSeedImage(modifier: Modifier, contentScale: ContentScale): Boolean {
+fun SharedArtworkSeedImage(modifier: Modifier, contentScale: ContentScale, expectedUrl: String? = null): Boolean {
+    if (expectedUrl != null) {
+        val seedUrl = selectedArtworkUrl()
+        if (seedUrl != null && seedUrl != expectedUrl) return false
+    }
     val image = selectedArtworkImage() ?: return false
     val bitmap = remember(image) { image.toBitmap().asImageBitmap() }
     Image(bitmap = bitmap, contentDescription = null, modifier = modifier, contentScale = contentScale)

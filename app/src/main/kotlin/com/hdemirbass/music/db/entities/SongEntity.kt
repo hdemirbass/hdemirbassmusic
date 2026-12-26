@@ -74,6 +74,13 @@ data class SongEntity(
         }
     }
 
+    /**
+     * Clears only the library membership, leaving the local favorite untouched.
+     * Sync uses this when a song vanished from the remote library list: unlike
+     * [toggleLibrary] (an explicit user action), a sync sweep must never unlike.
+     */
+    fun clearLibraryMembership() = copy(inLibrary = null)
+
     fun toggleLibrary(syncToYouTube: Boolean = true) = copy(
         liked = if (inLibrary == null) liked else false,
         inLibrary = if (inLibrary == null) LocalDateTime.now() else null,

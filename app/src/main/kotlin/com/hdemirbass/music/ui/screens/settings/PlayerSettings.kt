@@ -35,6 +35,7 @@ import com.hdemirbassmusic.music.constants.KeepScreenOn
 import com.hdemirbassmusic.music.constants.PauseOnMute
 import com.hdemirbassmusic.music.constants.PersistentQueueKey
 import com.hdemirbassmusic.music.constants.RememberShuffleAndRepeatKey
+import com.hdemirbassmusic.music.constants.PlayDuringCallsKey
 import com.hdemirbassmusic.music.constants.ResumeOnBluetoothConnectKey
 import com.hdemirbassmusic.music.constants.SimilarContent
 import com.hdemirbassmusic.music.constants.SkipSilenceKey
@@ -108,6 +109,10 @@ fun PlayerSettings(
     )
     val (pauseOnMute, onPauseOnMuteChange) = rememberPreference(
         PauseOnMute,
+        defaultValue = false
+    )
+    val (playDuringCalls, onPlayDuringCallsChange) = rememberPreference(
+        PlayDuringCallsKey,
         defaultValue = false
     )
     val (resumeOnBluetoothConnect, onResumeOnBluetoothConnectChange) = rememberPreference(
@@ -366,6 +371,18 @@ fun PlayerSettings(
                                 )
                             },
                             onClick = { onPauseOnMuteChange(!pauseOnMute) }
+                        ),
+                        IosSettingsItem(
+                            icon = painterResource(R.drawable.volume_up),
+                            title = { Text(stringResource(R.string.play_during_calls)) },
+                            description = { Text(stringResource(R.string.play_during_calls_desc)) },
+                            trailingContent = {
+                                Switch(
+                                    checked = playDuringCalls,
+                                    onCheckedChange = onPlayDuringCallsChange
+                                )
+                            },
+                            onClick = { onPlayDuringCallsChange(!playDuringCalls) }
                         ),
                         IosSettingsItem(
                             icon = painterResource(R.drawable.bluetooth),

@@ -537,7 +537,10 @@ fun LocalPlaylistScreen(
         com.hdemirbassmusic.music.ui.utils.pendingSharedArtworkThumbFor(viewModel.playlistId),
         null,
     )
-    val bgHeroUrl = instantLocalThumb ?: heroUrl
+    // Once the debounced live hero exists it wins over the instant seed: the seed
+    // is the tile's url at navigation time, so after a cover pick it would keep
+    // tinting/blurring the background with the old cover for the whole visit.
+    val bgHeroUrl = heroUrl ?: instantLocalThumb
     val localChrome = com.hdemirbassmusic.music.ui.component.rememberDetailChromeEntrance(iconCount = 1)
 
     val appearance = com.hdemirbassmusic.music.ui.component.rememberPlaylistAppearance(bgHeroUrl, localPlaylistSeed(viewModel.playlistId))
@@ -1007,7 +1010,11 @@ fun LocalPlaylistHeader(
         isEditable = detail.isEditable,
         onError = { message -> scope.launch { snackbarHostState.showSnackbar(message) } },
     )
-    val artwork = com.hdemirbassmusic.music.ui.utils.pendingSharedArtworkThumbFor(detail.id) ?: detail.artworkUrls.firstOrNull()
+    // The live (DB-observed) artwork wins over the tapped tile's registration:
+    // after a cover pick the tile seed still holds the old url, and preferring
+    // it kept the previous cover on screen for the whole visit.
+    val artwork = detail.artworkUrls.firstOrNull()
+        ?: com.hdemirbassmusic.music.ui.utils.pendingSharedArtworkThumbFor(detail.id)
     val appearance = com.hdemirbassmusic.music.ui.component.rememberPlaylistAppearance(artwork)
     val duration = remember(songs) { songs.fastSumBy { it.song.song.duration } }
     val count = if (detail.songCount == 0) detail.remoteSongCount ?: 0 else detail.songCount

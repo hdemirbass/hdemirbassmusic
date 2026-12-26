@@ -152,6 +152,7 @@ import com.hdemirbassmusic.music.history.ListenHistorySettingsState
 import com.hdemirbassmusic.music.history.shouldRecordListenEvent
 import com.hdemirbassmusic.music.constants.PauseOnMute
 import com.hdemirbassmusic.music.constants.PersistentQueueKey
+import com.hdemirbassmusic.music.constants.PlayDuringCallsKey
 import com.hdemirbassmusic.music.constants.PersistentShuffleAcrossQueuesKey
 import com.hdemirbassmusic.music.constants.PlayerVolumeKey
 import com.hdemirbassmusic.music.constants.RememberShuffleAndRepeatKey
@@ -396,6 +397,7 @@ class MusicService :
     private lateinit var audioManager: AudioManager
     private var wifiLock: android.net.wifi.WifiManager.WifiLock? = null
     private var audioFocusRequest: AudioFocusRequest? = null
+    private var audioModeChangedListener: AudioManager.OnModeChangedListener? = null
     private var wasPlayingBeforeAudioFocusLoss = false
     private var hasAudioFocus = false
     private var pendingFocusStart = false
@@ -415,6 +417,7 @@ class MusicService :
     private var cachedOffloadEnabled = false
     private var cachedSpatialAudio = false
     private var cachedVocalSuppression = 0f
+    @Volatile private var cachedPlayDuringCalls = false
 
     private var crossfade: CrossfadeController? = null
     private var trackAnalyzer: TrackAnalyzer? = null
@@ -733,6 +736,18 @@ class MusicService :
 
         audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         audioResources.setupAudioFocusRequest()
+        // Call-mode transitions (MODE_IN_CALL / MODE_IN_COMMUNICATION) without any
+        // phone-state permission: some OEMs switch mode without delivering focus loss.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val listener = AudioManager.OnModeChangedListener { mode ->
+                audioResources.handleCallAudioMode(mode)
+            }
+            audioModeChangedListener = listener
+            audioManager.addOnModeChangedListener(
+                androidx.core.content.ContextCompat.getMainExecutor(this),
+                listener,
+            )
+        }
 
         initializeMediaSession()
 
@@ -985,6 +1000,18 @@ class MusicService :
                 cachedOffloadEnabled = useOffload
                 player.setOffloadEnabled(useOffload)
                 sparePlayer?.setOffloadEnabled(useOffload)
+            }
+
+        dataStore.data
+            .map { it[PlayDuringCallsKey] ?: false }
+            .distinctUntilChanged()
+            .collectLatest(scope) { playDuringCalls ->
+                cachedPlayDuringCalls = playDuringCalls
+                if (playDuringCalls) {
+                    // Apply immediately: release held focus so a Play press during
+                    // an already-active call mixes instead of being denied/paused.
+                    audioResources.onPlayDuringCallsEnabled()
+                }
             }
     }
 
@@ -1513,6 +1540,13 @@ class MusicService :
         }
 
         fun handleAudioFocusChange(focusChange: Int) {
+            // "Play during calls" on: playback intentionally ignores focus, so a
+            // loss event (e.g. from the calling app, or racing the bypass below)
+            // must not pause it. Volume/duck handling returns with the setting off.
+            if (shouldIgnoreFocusLoss(cachedPlayDuringCalls)) {
+                hasAudioFocus = true
+                return
+            }
             when (focusChange) {
 
                 AudioManager.AUDIOFOCUS_GAIN,
@@ -1566,6 +1600,15 @@ class MusicService :
         }
 
         fun requestAudioFocus(): FocusRequestResult {
+            // "Play during calls" on: never fight the call for focus. Requesting
+            // AUDIOFOCUS_GAIN mid-call is denied (or delayed) instantly, and the
+            // caller pauses on that result — the ~10ms blip users heard. Bypassing
+            // lets an explicit Play mix with call audio instead, with no retry loop.
+            if (focusPlaybackDecision(cachedPlayDuringCalls) == FocusPlaybackDecision.BYPASS_FOCUS) {
+                hasAudioFocus = true
+                audioFocusRequestOutstanding = false
+                return FocusRequestResult.GRANTED
+            }
             if (hasAudioFocus) return FocusRequestResult.GRANTED
 
             audioFocusRequest?.let { request ->
@@ -1605,6 +1648,44 @@ class MusicService :
         fun cancelDelayedFocusStart() {
             pendingFocusStart = false
             if (!hasAudioFocus) abandonAudioFocus()
+        }
+
+        /**
+         * "Play during calls" was just switched on: release any real focus request
+         * so playback truly mixes with call audio, and treat focus as held so the
+         * recovery paths that gate on [hasAudioFocus] keep working. Takes effect
+         * immediately — no app restart, and a Play press mid-call now bypasses.
+         */
+        fun onPlayDuringCallsEnabled() {
+            if (audioFocusRequestOutstanding) {
+                audioFocusRequest?.let(audioManager::abandonAudioFocusRequest)
+            }
+            audioFocusRequestOutstanding = false
+            hasAudioFocus = true
+            pendingFocusStart = false
+        }
+
+        /**
+         * Device audio-mode transitions (API 31+ listener; no phone permission).
+         * Entering a call pauses only when the setting is off and music is playing
+         * — on stock Android the focus-loss callback already did this, so this is
+         * the OEM backup. Leaving call mode resumes a mode-driven pause when the
+         * focus-gain callback never arrives.
+         */
+        fun handleCallAudioMode(audioMode: Int) {
+            if (shouldPauseForCallMode(cachedPlayDuringCalls, player.playWhenReady, audioMode)) {
+                wasPlayingBeforeAudioFocusLoss = true
+                pauseForAudioFocus()
+            } else if (
+                audioMode == AudioManager.MODE_NORMAL &&
+                !cachedPlayDuringCalls &&
+                wasPlayingBeforeAudioFocusLoss &&
+                !player.playWhenReady
+            ) {
+                if (requestAudioFocus() == FocusRequestResult.GRANTED) {
+                    resumeAfterFocusGain()
+                }
+            }
         }
 
         private fun resumeAfterFocusGain() {
@@ -4018,6 +4099,16 @@ class MusicService :
         discordRpc = null
         connectivityObserver.unregister()
         audioResources.releaseWifiLock()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            audioModeChangedListener?.let { listener ->
+                try {
+                    audioManager.removeOnModeChangedListener(listener)
+                } catch (_: Exception) {
+                    // AudioManager may already be gone during teardown.
+                }
+            }
+            audioModeChangedListener = null
+        }
         audioResources.abandonAudioFocus()
         audioEffects.releaseLoudnessEnhancer()
         djEngine.release()

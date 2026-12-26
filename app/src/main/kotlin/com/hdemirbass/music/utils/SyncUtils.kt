@@ -79,6 +79,19 @@ sealed class SyncStatus {
     data object Completed : SyncStatus()
 }
 
+/**
+ * Whether a reverse sync sweep may remove local favorite/library state that is absent
+ * from [remoteIds]. Only a completely fetched, non-empty remote list is trusted:
+ * a failed/partial page walk ([syncCompleted] false) or an unexpectedly empty remote
+ * list (expired auth, API glitch) must never unlike/unbookmark local songs — that
+ * data loss is exactly how favorites used to vanish "randomly" between syncs.
+ */
+internal fun shouldPruneStaleFavorites(
+    remoteIds: Set<String>,
+    localCount: Int,
+    syncCompleted: Boolean,
+): Boolean = syncCompleted && remoteIds.isNotEmpty() && localCount > 0
+
 data class SyncState(
     val overallStatus: SyncStatus = SyncStatus.Idle,
     val likedSongs: SyncStatus = SyncStatus.Idle,
@@ -443,7 +456,7 @@ class SyncUtils(
         updateState { copy(likedSongs = SyncStatus.Syncing, currentOperation = "Syncing liked songs") }
 
         withRetry {
-            YouTube.playlist("LM").completed()
+            YouTube.playlist("LM").completed(requireComplete = true)
         }.onSuccess { result ->
             result.onSuccess { page ->
                 try {
@@ -451,14 +464,24 @@ class SyncUtils(
                     val remoteIds = remoteSongs.mapTo(mutableSetOf()) { it.id }
                     val localSongs = database.likedSongsByNameAsc().first()
 
-                    // Remove likes from songs not in remote
-                    localSongs.filterNot { it.id in remoteIds }.forEach { song ->
-                        try {
-                            database.update(song.song.localToggleLike())
-                            delay(DB_OPERATION_DELAY_MS)
-                        } catch (e: Exception) {
-                            Timber.e(e, "Failed to update song: ${song.id}")
+                    // Remove likes from songs not in remote — only on a complete,
+                    // non-empty remote list (see shouldPruneStaleFavorites).
+                    if (shouldPruneStaleFavorites(remoteIds, localSongs.size, syncCompleted = true)) {
+                        localSongs.filterNot { it.id in remoteIds }.forEach { song ->
+                            try {
+                                database.update(song.song.copy(liked = false, likedDate = null))
+                                delay(DB_OPERATION_DELAY_MS)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                Timber.e(e, "Failed to update song: ${song.id}")
+                            }
                         }
+                    } else if (localSongs.isNotEmpty()) {
+                        Timber.w(
+                            "syncLikedSongs: remote returned ${remoteIds.size} songs but " +
+                                "${localSongs.size} are liked locally; keeping local favorites"
+                        )
                     }
 
                     // Add/update songs from remote
@@ -522,21 +545,36 @@ class SyncUtils(
         updateState { copy(librarySongs = SyncStatus.Syncing, currentOperation = "Syncing library songs") }
 
         withRetry {
-            YouTube.library("FEmusic_liked_videos").completed()
+            YouTube.library("FEmusic_liked_videos").completed(requireComplete = true)
         }.onSuccess { result ->
             result.onSuccess { page ->
                 try {
                     val remoteSongs = page.items.filterIsInstance<SongItem>().reversed()
                     val remoteIds = remoteSongs.mapTo(mutableSetOf()) { it.id }
                     val localSongs = database.songsByNameAsc().first()
+                    // Only songs that actually carry library membership can lose it.
+                    // Toggling every absent song (the old sweep) added membership to
+                    // songs that never had it and, via toggleLibrary, unliked songs
+                    // that did — wiping favorites whenever this list came back
+                    // empty or short.
+                    val localLibrarySongs = localSongs.filter { it.song.inLibrary != null }
 
-                    localSongs.filterNot { it.id in remoteIds }.forEach { song ->
-                        try {
-                            database.update(song.song.toggleLibrary())
-                            delay(DB_OPERATION_DELAY_MS)
-                        } catch (e: Exception) {
-                            Timber.e(e, "Failed to update song: ${song.id}")
+                    if (shouldPruneStaleFavorites(remoteIds, localLibrarySongs.size, syncCompleted = true)) {
+                        localLibrarySongs.filterNot { it.id in remoteIds }.forEach { song ->
+                            try {
+                                database.update(song.song.clearLibraryMembership())
+                                delay(DB_OPERATION_DELAY_MS)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                Timber.e(e, "Failed to update song: ${song.id}")
+                            }
                         }
+                    } else if (localLibrarySongs.isNotEmpty()) {
+                        Timber.w(
+                            "syncLibrarySongs: remote returned ${remoteIds.size} songs but " +
+                                "${localLibrarySongs.size} carry library membership locally; keeping it"
+                        )
                     }
 
                     remoteSongs.forEach { song ->
@@ -584,7 +622,7 @@ class SyncUtils(
         withRetry {
             Timber.d("[UPLOAD_DEBUG] Calling YouTube.library(FEmusic_library_privately_owned_tracks, tabIndex=1)")
             // Uploaded songs are in Tab 1 ("Uploads"), not Tab 0 ("Library")
-            YouTube.library("FEmusic_library_privately_owned_tracks", tabIndex = 1).completed()
+            YouTube.library("FEmusic_library_privately_owned_tracks", tabIndex = 1).completed(requireComplete = true)
         }.onSuccess { result ->
             Timber.d("[UPLOAD_DEBUG] withRetry succeeded, result isSuccess=${result.isSuccess}")
             result.onSuccess { page ->
@@ -602,7 +640,15 @@ class SyncUtils(
                     val localSongs = database.uploadedSongsByNameAsc().first()
                     Timber.d("[UPLOAD_DEBUG] Local uploaded songs count: ${localSongs.size}")
 
-                    val songsToRemove = localSongs.filterNot { it.id in remoteIds }
+                    val songsToRemove =
+                        if (shouldPruneStaleFavorites(remoteIds, localSongs.size, syncCompleted = true)) {
+                            localSongs.filterNot { it.id in remoteIds }
+                        } else {
+                            if (localSongs.isNotEmpty()) {
+                                Timber.w("syncUploadedSongs: unexpected empty remote list; keeping ${localSongs.size} local uploads")
+                            }
+                            emptyList()
+                        }
                     Timber.d("[UPLOAD_DEBUG] Songs to remove from uploaded: ${songsToRemove.size}")
                     songsToRemove.forEach { song ->
                         try {
@@ -660,7 +706,7 @@ class SyncUtils(
         updateState { copy(likedAlbums = SyncStatus.Syncing, currentOperation = "Syncing liked albums") }
 
         withRetry {
-            YouTube.library("FEmusic_liked_albums").completed()
+            YouTube.library("FEmusic_liked_albums").completed(requireComplete = true)
         }.onSuccess { result ->
             result.onSuccess { page ->
                 try {
@@ -668,13 +714,22 @@ class SyncUtils(
                     val remoteIds = remoteAlbums.mapTo(mutableSetOf()) { it.id }
                     val localAlbums = database.albumsLikedByNameAsc().first()
 
-                    localAlbums.filterNot { it.id in remoteIds }.forEach { album ->
-                        try {
-                            database.update(album.album.localToggleLike())
-                            delay(DB_OPERATION_DELAY_MS)
-                        } catch (e: Exception) {
-                            Timber.e(e, "Failed to update album: ${album.id}")
+                    if (shouldPruneStaleFavorites(remoteIds, localAlbums.size, syncCompleted = true)) {
+                        localAlbums.filterNot { it.id in remoteIds }.forEach { album ->
+                            try {
+                                database.update(album.album.copy(bookmarkedAt = null))
+                                delay(DB_OPERATION_DELAY_MS)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                Timber.e(e, "Failed to update album: ${album.id}")
+                            }
                         }
+                    } else if (localAlbums.isNotEmpty()) {
+                        Timber.w(
+                            "syncLikedAlbums: remote returned ${remoteIds.size} albums but " +
+                                "${localAlbums.size} are liked locally; keeping local favorites"
+                        )
                     }
 
                     remoteAlbums.forEach { album ->
@@ -721,7 +776,7 @@ class SyncUtils(
         updateState { copy(uploadedAlbums = SyncStatus.Syncing, currentOperation = "Syncing uploaded albums") }
 
         withRetry {
-            YouTube.library("FEmusic_library_privately_owned_releases").completed()
+            YouTube.library("FEmusic_library_privately_owned_releases").completed(requireComplete = true)
         }.onSuccess { result ->
             result.onSuccess { page ->
                 try {
@@ -729,13 +784,22 @@ class SyncUtils(
                     val remoteIds = remoteAlbums.mapTo(mutableSetOf()) { it.id }
                     val localAlbums = database.albumsUploadedByNameAsc().first()
 
-                    localAlbums.filterNot { it.id in remoteIds }.forEach { album ->
-                        try {
-                            database.update(album.album.toggleUploaded())
-                            delay(DB_OPERATION_DELAY_MS)
-                        } catch (e: Exception) {
-                            Timber.e(e, "Failed to update album: ${album.id}")
+                    if (shouldPruneStaleFavorites(remoteIds, localAlbums.size, syncCompleted = true)) {
+                        localAlbums.filterNot { it.id in remoteIds }.forEach { album ->
+                            try {
+                                database.update(album.album.copy(isUploaded = false))
+                                delay(DB_OPERATION_DELAY_MS)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                Timber.e(e, "Failed to update album: ${album.id}")
+                            }
                         }
+                    } else if (localAlbums.isNotEmpty()) {
+                        Timber.w(
+                            "syncUploadedAlbums: remote returned ${remoteIds.size} albums but " +
+                                "${localAlbums.size} are uploaded locally; keeping local state"
+                        )
                     }
 
                     remoteAlbums.forEach { album ->
@@ -782,7 +846,7 @@ class SyncUtils(
         updateState { copy(artists = SyncStatus.Syncing, currentOperation = "Syncing artist subscriptions") }
 
         withRetry {
-            YouTube.library("FEmusic_library_corpus_artists").completed()
+            YouTube.library("FEmusic_library_corpus_artists").completed(requireComplete = true)
         }.onSuccess { result ->
             result.onSuccess { page ->
                 try {
@@ -790,13 +854,22 @@ class SyncUtils(
                     val remoteIds = remoteArtists.mapTo(mutableSetOf()) { it.id }
                     val localArtists = database.artistsBookmarkedByNameAsc().first()
 
-                    localArtists.filterNot { it.id in remoteIds }.forEach { artist ->
-                        try {
-                            database.update(artist.artist.localToggleLike())
-                            delay(DB_OPERATION_DELAY_MS)
-                        } catch (e: Exception) {
-                            Timber.e(e, "Failed to update artist: ${artist.id}")
+                    if (shouldPruneStaleFavorites(remoteIds, localArtists.size, syncCompleted = true)) {
+                        localArtists.filterNot { it.id in remoteIds }.forEach { artist ->
+                            try {
+                                database.update(artist.artist.copy(bookmarkedAt = null))
+                                delay(DB_OPERATION_DELAY_MS)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                Timber.e(e, "Failed to update artist: ${artist.id}")
+                            }
                         }
+                    } else if (localArtists.isNotEmpty()) {
+                        Timber.w(
+                            "syncArtistsSubscriptions: remote returned ${remoteIds.size} artists but " +
+                                "${localArtists.size} are bookmarked locally; keeping local favorites"
+                        )
                     }
 
                     remoteArtists.forEach { artist ->
@@ -872,7 +945,7 @@ class SyncUtils(
         updateState { copy(playlists = SyncStatus.Syncing, currentOperation = "Syncing saved playlists") }
 
         withRetry {
-            YouTube.library("FEmusic_liked_playlists").completed()
+            YouTube.library("FEmusic_liked_playlists").completed(requireComplete = true)
         }.onSuccess { result ->
             result.onSuccess { page ->
                 try {
@@ -900,7 +973,24 @@ class SyncUtils(
                     val localPlaylists = database.playlistsByNameAsc().first()
                     // Gone from the account: unbookmark once. Toggling here flipped an already
                     // unbookmarked playlist back on, so it came and went on every other sync.
-                    localPlaylists.filterNot { it.playlist.browseId in remoteIds }
+                    // An unexpectedly empty remote list trusts nothing (see
+                    // shouldPruneStaleFavorites) and leaves bookmarks intact.
+                    val bookmarkedRemoteCount = localPlaylists.count {
+                        it.playlist.browseId != null && it.playlist.bookmarkedAt != null
+                    }
+                    val stalePlaylists =
+                        if (shouldPruneStaleFavorites(remoteIds, bookmarkedRemoteCount, syncCompleted = true)) {
+                            localPlaylists.filterNot { it.playlist.browseId in remoteIds }
+                        } else {
+                            if (bookmarkedRemoteCount > 0) {
+                                Timber.w(
+                                    "syncSavedPlaylists: remote returned ${remoteIds.size} playlists but " +
+                                        "$bookmarkedRemoteCount are bookmarked locally; keeping local bookmarks"
+                                )
+                            }
+                            emptyList()
+                        }
+                    stalePlaylists
                         .filterNot { it.playlist.browseId == null }
                         // YouTube's library list lags behind a playlist created a moment ago.
                         .filter { it.playlist.bookmarkedAt?.isBefore(LocalDateTime.now().minusMinutes(10)) == true }
@@ -995,7 +1085,7 @@ class SyncUtils(
         Timber.d("syncPlaylist: Starting sync for browseId=$browseId, playlistId=$playlistId")
 
         withRetry {
-            YouTube.playlist(browseId).completed()
+            YouTube.playlist(browseId).completed(requireComplete = true)
         }.onSuccess { result ->
             result.onSuccess { page ->
                 try {

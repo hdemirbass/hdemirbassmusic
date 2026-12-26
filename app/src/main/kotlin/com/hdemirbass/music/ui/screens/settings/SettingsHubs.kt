@@ -137,7 +137,7 @@ object SettingsHubs {
                     SettingsLink("Queue & autoplay", R.drawable.queue_music, { systemOrange }, route("settings/player"),
                         "Persistent queue, similar songs, shuffle memory", "persistent queue autoplay similar shuffle repeat"),
                     SettingsLink("Bluetooth & output", R.drawable.cast, { systemIndigo }, route("settings/player"),
-                        "Resume on connect, pause when muted, Cast", "bluetooth cast chromecast mute"),
+                        "Resume on connect, pause when muted, Cast", "bluetooth cast chromecast mute play during calls whatsapp phone call audio focus"),
                 ),
             ),
             SettingsLinkGroup(

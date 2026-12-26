@@ -21,6 +21,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
@@ -35,9 +36,11 @@ import com.hdemirbassmusic.music.utils.rememberEnumPreference
 import com.hdemirbassmusic.music.utils.reportException
 import com.yalantis.ucrop.UCrop
 import io.ktor.client.plugins.ClientRequestException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.koin.compose.koinInject
+import timber.log.Timber
 import java.io.File
 
 /**
@@ -62,14 +65,19 @@ fun rememberPlaylistCoverPicker(
     val cropColor = AppTheme.colorScheme
 
     val result = remember { mutableStateOf<Uri?>(null) }
-    var pendingCropDestUri by remember { mutableStateOf<Uri?>(null) }
+    // Saveable so a configuration change / recreation while UCrop sits on top does
+    // not lose the destination uri the crop result falls back to.
+    var pendingCropDestUri by rememberSaveable { mutableStateOf<String?>(null) }
 
     val cropLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { res ->
         if (res.resultCode == Activity.RESULT_OK) {
-            val output = res.data?.let { UCrop.getOutput(it) } ?: pendingCropDestUri
+            val output = res.data?.let { UCrop.getOutput(it) }
+                ?: pendingCropDestUri?.let { runCatching { it.toUri() }.getOrNull() }
             if (output != null) result.value = output
+        } else if (res.resultCode != Activity.RESULT_CANCELED) {
+            onError(context.getString(R.string.playlist_cover_save_failed))
         }
     }
 
@@ -79,7 +87,7 @@ fun rememberPlaylistCoverPicker(
         uri?.let { sourceUri ->
             val destFile = File(context.cacheDir, "playlist_cover_crop_${System.currentTimeMillis()}.jpg")
             val destUri = FileProvider.getUriForFile(context, "${context.packageName}.FileProvider", destFile)
-            pendingCropDestUri = destUri
+            pendingCropDestUri = destUri.toString()
             val options = UCrop.Options().apply {
                 setCompressionFormat(Bitmap.CompressFormat.JPEG)
                 setCompressionQuality(90)
@@ -106,11 +114,16 @@ fun rememberPlaylistCoverPicker(
         withContext(Dispatchers.IO) {
             val localUri = persistPlaylistCover(context, uri, playlistId)
             if (localUri == null) {
-                withContext(Dispatchers.Main) { onError(context.getString(R.string.edit_playlist_cover)) }
+                withContext(Dispatchers.Main) { onError(context.getString(R.string.playlist_cover_save_failed)) }
                 return@withContext
             }
-            playlistCommands.updatePlaylistThumbnail(playlistId, localUri.toString())
-            
+            val updated = playlistCommands.updatePlaylistThumbnail(playlistId, localUri.toString())
+            if (!updated) {
+                Timber.w("Playlist cover saved to disk but playlist $playlistId no longer exists")
+                withContext(Dispatchers.Main) { onError(context.getString(R.string.playlist_cover_save_failed)) }
+                return@withContext
+            }
+
             withContext(Dispatchers.Main) {
                 onCoverSaved(localUri.toString())
             }
@@ -139,22 +152,65 @@ fun rememberPlaylistCoverPicker(
     }
 }
 
+/** Filesystem-safe playlist id for cover filenames: every unsafe char becomes `_`. */
+internal fun safePlaylistCoverId(playlistId: String): String =
+    playlistId.replace(Regex("[^A-Za-z0-9_-]"), "_").ifBlank { "playlist" }
+
+/**
+ * Timestamped cover filename. The fresh timestamp is deliberate: the stored
+ * `thumbnailUrl` changes on every pick, so Coil's uri-keyed memory/disk cache
+ * can never serve the previous cover for the new one.
+ */
+internal fun playlistCoverFileName(playlistId: String, timestampMillis: Long): String =
+    "${safePlaylistCoverId(playlistId)}_$timestampMillis.jpg"
+
+/** True for cover files previously persisted for [safeId] (see [safePlaylistCoverId]). */
+internal fun isPlaylistCoverFileFor(fileName: String, safeId: String): Boolean =
+    fileName.startsWith("${safeId}_") && fileName.endsWith(".jpg")
+
 /**
  * Copies the cropped cover out of the volatile cache dir into filesDir so it survives cache
  * eviction, using a fresh timestamped filename (which also busts Coil's uri-keyed cache) and
- * deleting any prior cover for this playlist. Returns the persisted file uri, or null on failure.
+ * deleting any prior cover for this playlist. The copy lands in a temp file first and is
+ * renamed into place, so a failed/interrupted copy never leaves a truncated cover behind.
+ * Returns the persisted file uri, or null on failure (logged, never swallowed silently);
+ * [CancellationException] always propagates.
  */
-internal fun persistPlaylistCover(context: Context, src: Uri, playlistId: String): Uri? = runCatching {
-    val safeId = playlistId.replace(Regex("[^A-Za-z0-9_-]"), "_")
+internal fun persistPlaylistCover(
+    context: Context,
+    src: Uri,
+    playlistId: String,
+    timestampMillis: Long = System.currentTimeMillis(),
+): Uri? {
+    val safeId = safePlaylistCoverId(playlistId)
     val dir = File(context.filesDir, "playlist_covers").apply { mkdirs() }
-    val dest = File(dir, "${safeId}_${System.currentTimeMillis()}.jpg")
-    context.contentResolver.openInputStream(src)?.use { input ->
-        dest.outputStream().use { out -> input.copyTo(out) }
-    } ?: return@runCatching null
-    if (dest.length() == 0L) {
-        dest.delete()
-        return@runCatching null
+    val dest = File(dir, playlistCoverFileName(playlistId, timestampMillis))
+    val tmp = File(dir, ".${dest.name}.tmp")
+    try {
+        val copied = context.contentResolver.openInputStream(src)?.use { input ->
+            tmp.outputStream().use { out -> input.copyTo(out) }
+            true
+        } ?: false
+        if (!copied || tmp.length() == 0L) {
+            tmp.delete()
+            return null
+        }
+        if (!tmp.renameTo(dest)) {
+            tmp.inputStream().use { input -> dest.outputStream().use { out -> input.copyTo(out) } }
+            tmp.delete()
+            if (dest.length() == 0L) {
+                dest.delete()
+                return null
+            }
+        }
+        dir.listFiles { f -> f != dest && isPlaylistCoverFileFor(f.name, safeId) }?.forEach { it.delete() }
+        return dest.toUri()
+    } catch (e: CancellationException) {
+        tmp.delete()
+        throw e
+    } catch (e: Exception) {
+        tmp.delete()
+        Timber.e(e, "Failed to persist playlist cover for $playlistId")
+        return null
     }
-    dir.listFiles { f -> f != dest && f.name.startsWith("${safeId}_") }?.forEach { it.delete() }
-    dest.toUri()
-}.getOrNull()
+}
