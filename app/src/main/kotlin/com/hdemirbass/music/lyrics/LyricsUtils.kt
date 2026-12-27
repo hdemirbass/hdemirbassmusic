@@ -7,6 +7,7 @@ package com.hdemirbassmusic.music.lyrics
 
 import com.atilika.kuromoji.ipadic.Tokenizer
 import com.github.promeg.pinyinhelper.Pinyin
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -32,6 +33,17 @@ object LyricsUtils {
         "ヂャ" to "ja", "ヂュ" to "ju", "ヂョ" to "jo",
         "ビャ" to "bya", "ビュ" to "byu", "ビョ" to "byo",
         "ピャ" to "pya", "ピュ" to "pyu", "ピョ" to "pyo",
+        // Loanword digraphs (foreign sounds written with a small vowel)
+        "ファ" to "fa", "フィ" to "fi", "フェ" to "fe", "フォ" to "fo",
+        "ヴァ" to "va", "ヴィ" to "vi", "ヴェ" to "ve", "ヴォ" to "vo", "ヴ" to "vu",
+        "ティ" to "ti", "ディ" to "di", "デュ" to "dyu", "トゥ" to "tu", "ドゥ" to "du",
+        "ウィ" to "wi", "ウェ" to "we", "ウォ" to "wo",
+        "シェ" to "she", "ジェ" to "je", "チェ" to "che",
+        "ツァ" to "tsa", "ツィ" to "tsi", "ツェ" to "tse", "ツォ" to "tso",
+        // Small kana standing on their own (no preceding base kana)
+        "ァ" to "a", "ィ" to "i", "ゥ" to "u", "ェ" to "e", "ォ" to "o",
+        "ャ" to "ya", "ュ" to "yu", "ョ" to "yo",
+        "ヮ" to "wa", "ヵ" to "ka", "ヶ" to "ke", "ヰ" to "i", "ヱ" to "e",
         // Basic Katakana Characters
         "ア" to "a", "イ" to "i", "ウ" to "u", "エ" to "e", "オ" to "o",
         "カ" to "ka", "キ" to "ki", "ク" to "ku", "ケ" to "ke", "コ" to "ko",
@@ -310,7 +322,128 @@ object LyricsUtils {
 
     private fun isCyrillic(char: Char): Boolean = char in '\u0400'..'\u04FF'
 
-    private val kuromojiTokenizer: Tokenizer by lazy { Tokenizer() }
+    private const val CHINESE_MAX_KANA_RATIO = 0.1
+
+    private const val HIRAGANA_TO_KATAKANA_OFFSET = 0x60
+    private const val HALFWIDTH_VOICED_SOUND_MARK = '\uFF9E'
+    private const val HALFWIDTH_SEMI_VOICED_SOUND_MARK = '\uFF9F'
+
+    private fun isHiragana(char: Char): Boolean = char in '\u3041'..'\u3096'
+
+    private fun isKatakana(char: Char): Boolean = char in '\u30A1'..'\u30FF'
+
+    private fun isKatakanaPhoneticExtension(char: Char): Boolean = char in '\u31F0'..'\u31FF'
+
+    private fun isHalfwidthKatakana(char: Char): Boolean = char in '\uFF66'..'\uFF9D'
+
+    /** A kana letter, excluding the Japanese middle dot and the long-vowel mark. */
+    private fun isKanaLetter(char: Char): Boolean =
+        isHiragana(char) ||
+            isKatakanaPhoneticExtension(char) ||
+            isHalfwidthKatakana(char) ||
+            isKatakana(char) && char != '\u30FB' && char != '\u30FC'
+
+    private fun isCjkIdeograph(char: Char): Boolean =
+        char in '\u4E00'..'\u9FFF' || // CJK Unified Ideographs
+            char in '\u3400'..'\u4DBF' || // CJK Unified Ideographs Extension A
+            char in '\uF900'..'\uFAFF' // CJK Compatibility Ideographs
+
+    private fun isLatinLetter(char: Char): Boolean = char in 'a'..'z' || char in 'A'..'Z'
+
+    private val HALFWIDTH_KATAKANA_TO_FULLWIDTH: Map<Char, Char> = mapOf(
+        'ｦ' to 'ヲ', 'ｧ' to 'ァ', 'ｨ' to 'ィ', 'ｩ' to 'ゥ', 'ｪ' to 'ェ', 'ｫ' to 'ォ',
+        'ｬ' to 'ャ', 'ｭ' to 'ュ', 'ｮ' to 'ョ', 'ｯ' to 'ッ', 'ｰ' to 'ー',
+        'ｱ' to 'ア', 'ｲ' to 'イ', 'ｳ' to 'ウ', 'ｴ' to 'エ', 'ｵ' to 'オ',
+        'ｶ' to 'カ', 'ｷ' to 'キ', 'ｸ' to 'ク', 'ｹ' to 'ケ', 'ｺ' to 'コ',
+        'ｻ' to 'サ', 'ｼ' to 'シ', 'ｽ' to 'ス', 'ｾ' to 'セ', 'ｿ' to 'ソ',
+        'ﾀ' to 'タ', 'ﾁ' to 'チ', 'ﾂ' to 'ツ', 'ﾃ' to 'テ', 'ﾄ' to 'ト',
+        'ﾅ' to 'ナ', 'ﾆ' to 'ニ', 'ﾇ' to 'ヌ', 'ﾈ' to 'ネ', 'ﾉ' to 'ノ',
+        'ﾊ' to 'ハ', 'ﾋ' to 'ヒ', 'ﾌ' to 'フ', 'ﾍ' to 'ヘ', 'ﾎ' to 'ホ',
+        'ﾏ' to 'マ', 'ﾐ' to 'ミ', 'ﾑ' to 'ム', 'ﾒ' to 'メ', 'ﾓ' to 'モ',
+        'ﾔ' to 'ヤ', 'ﾕ' to 'ユ', 'ﾖ' to 'ヨ',
+        'ﾗ' to 'ラ', 'ﾘ' to 'リ', 'ﾙ' to 'ル', 'ﾚ' to 'レ', 'ﾛ' to 'ロ',
+        'ﾜ' to 'ワ', 'ﾝ' to 'ン',
+    )
+
+    private val VOICED_KATAKANA: Map<Char, Char> = mapOf(
+        'ウ' to 'ヴ',
+        'カ' to 'ガ', 'キ' to 'ギ', 'ク' to 'グ', 'ケ' to 'ゲ', 'コ' to 'ゴ',
+        'サ' to 'ザ', 'シ' to 'ジ', 'ス' to 'ズ', 'セ' to 'ゼ', 'ソ' to 'ゾ',
+        'タ' to 'ダ', 'チ' to 'ヂ', 'ツ' to 'ヅ', 'テ' to 'デ', 'ト' to 'ド',
+        'ハ' to 'バ', 'ヒ' to 'ビ', 'フ' to 'ブ', 'ヘ' to 'ベ', 'ホ' to 'ボ',
+    )
+
+    private val SEMI_VOICED_KATAKANA: Map<Char, Char> = mapOf(
+        'ハ' to 'パ', 'ヒ' to 'ピ', 'フ' to 'プ', 'ヘ' to 'ペ', 'ホ' to 'ポ',
+    )
+
+    /**
+     * Normalizes Japanese kana for romanization: hiragana becomes katakana (the romaji
+     * table is katakana-keyed) and halfwidth katakana becomes fullwidth, including the
+     * combining ﾞ/ﾟ marks. Without this, any token the tokenizer has no reading for
+     * (surface fallback) passed through unchanged and the "romanized" line stayed kana.
+     */
+    internal fun normalizeJapaneseKana(text: String): String {
+        val builder = StringBuilder(text.length)
+        var i = 0
+        while (i < text.length) {
+            val char = text[i]
+            val fullwidthHalfwidth = HALFWIDTH_KATAKANA_TO_FULLWIDTH[char]
+            when {
+                fullwidthHalfwidth != null -> {
+                    val voiced = when (text.getOrNull(i + 1)) {
+                        HALFWIDTH_VOICED_SOUND_MARK -> VOICED_KATAKANA[fullwidthHalfwidth]
+                        HALFWIDTH_SEMI_VOICED_SOUND_MARK -> SEMI_VOICED_KATAKANA[fullwidthHalfwidth]
+                        else -> null
+                    }
+                    if (voiced != null) {
+                        builder.append(voiced)
+                        i += 2
+                    } else {
+                        builder.append(fullwidthHalfwidth)
+                        i += 1
+                    }
+                }
+                isHiragana(char) -> {
+                    builder.append((char.code + HIRAGANA_TO_KATAKANA_OFFSET).toChar())
+                    i += 1
+                }
+                else -> {
+                    builder.append(char)
+                    i += 1
+                }
+            }
+        }
+        return builder.toString()
+    }
+
+    private val japaneseTokenizerLock = Any()
+
+    @Volatile
+    private var japaneseTokenizerInstance: Tokenizer? = null
+
+    @Volatile
+    private var japaneseTokenizerLoadFailed = false
+
+    /**
+     * The IPADIC tokenizer, built once. Dictionary loading is a large, slow, one-shot
+     * allocation, so: it is shared, built under a lock (lyric lines romanize in parallel),
+     * and a hard failure is remembered instead of being retried for every line.
+     */
+    private fun japaneseTokenizer(): Tokenizer? {
+        japaneseTokenizerInstance?.let { return it }
+        if (japaneseTokenizerLoadFailed) return null
+        synchronized(japaneseTokenizerLock) {
+            if (japaneseTokenizerInstance == null && !japaneseTokenizerLoadFailed) {
+                try {
+                    japaneseTokenizerInstance = Tokenizer()
+                } catch (e: Exception) {
+                    japaneseTokenizerLoadFailed = true
+                }
+            }
+        }
+        return japaneseTokenizerInstance
+    }
 
     private val ASCII_PUNCTUATION_SPACING_REGEX = Regex("\\s+([,.!?;:])")
     private val CJK_PUNCTUATION_SPACING_REGEX =
@@ -341,97 +474,74 @@ object LyricsUtils {
         return if (firstPast == 0) -1 else firstPast - 1
     }
 
-    fun katakanaToRomaji(katakana: String?): String {
-        if (katakana.isNullOrEmpty()) return ""
+    suspend fun romanizeJapanese(text: String): String? = withContext(Dispatchers.Default) {
+        if (text.isBlank()) return@withContext null
+        val tokenizer = japaneseTokenizer() ?: return@withContext null
 
-        val romajiBuilder = StringBuilder(katakana.length)
-        var i = 0
-        val n = katakana.length
-        while (i < n) {
-            var consumed = false
-            if (i + 1 < n) {
-                val twoCharCandidate = katakana.substring(i, i + 2)
-                val mappedTwoChar = KANA_ROMAJI_MAP[twoCharCandidate]
-                if (mappedTwoChar != null) {
-                    romajiBuilder.append(mappedTwoChar)
-                    i += 2
-                    consumed = true
-                }
-            }
+        val tokens = try {
+            tokenizer.tokenize(text)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // A dictionary/parse failure must not escape: this runs once per lyric line, and
+            // a throw here cancelled the composition scope and dropped the rest of the sheet.
+            null
+        } ?: return@withContext null
 
-            if (!consumed) {
-                val oneCharCandidate = katakana[i].toString()
-                val mappedOneChar = KANA_ROMAJI_MAP[oneCharCandidate]
-                if (mappedOneChar != null) {
-                    romajiBuilder.append(mappedOneChar)
-                } else {
-                    romajiBuilder.append(oneCharCandidate)
-                }
-                i += 1
-            }
-        }
-        return romajiBuilder.toString().lowercase()
-    }
-
-    suspend fun romanizeJapanese(text: String): String = withContext(Dispatchers.Default) {
-        val tokens = kuromojiTokenizer.tokenize(text)
         val romanizedTokens = tokens.mapIndexed { index, token ->
-            val currentReading = if (token.reading.isNullOrEmpty() || token.reading == "*") {
-                token.surface
-            } else {
-                token.reading
-            }
-            val nextTokenReading = if (index + 1 < tokens.size) {
-                tokens[index + 1].reading?.takeIf { it.isNotEmpty() && it != "*" } ?: tokens[index + 1].surface
-            } else {
-                null
-            }
-            katakanaToRomaji(currentReading, nextTokenReading)
+            val reading = token.reading?.takeIf { it.isNotEmpty() && it != "*" } ?: token.surface
+            val nextReading = tokens.getOrNull(index + 1)
+                ?.let { next -> next.reading?.takeIf { it.isNotEmpty() && it != "*" } ?: next.surface }
+            katakanaToRomaji(reading, nextReading)
         }
-        romanizedTokens.joinToString(" ")
+        val romanized = romanizedTokens.joinToString(" ").trim()
+        // Kanji the dictionary has no reading for stay as they are, so a line can come back
+        // untransliterated. Report it as "no romanization" rather than publishing a duplicate
+        // of the original line under it.
+        romanized.takeIf { line -> line.any(::isLatinLetter) }
     }
 
+    /**
+     * Converts kana to romaji. Accepts katakana, hiragana, and halfwidth katakana: a token
+     * reading is not always katakana, because IPADIC reports `*` for unknown words and
+     * callers then fall back to the surface (hiragana for unknown hiragana words).
+     * [nextKatakana] is the following token, used to double the consonant of a sokuon (ッ).
+     */
     fun katakanaToRomaji(katakana: String?, nextKatakana: String? = null): String {
         if (katakana.isNullOrEmpty()) return ""
 
-        val romajiBuilder = StringBuilder(katakana.length)
+        val kana = normalizeJapaneseKana(katakana)
+        val romajiBuilder = StringBuilder(kana.length)
         var i = 0
-        val n = katakana.length
+        val n = kana.length
         while (i < n) {
-            var consumed = false
             if (i + 1 < n) {
-                val twoCharCandidate = katakana.substring(i, i + 2)
-                val mappedTwoChar = KANA_ROMAJI_MAP[twoCharCandidate]
+                val mappedTwoChar = KANA_ROMAJI_MAP[kana.substring(i, i + 2)]
                 if (mappedTwoChar != null) {
                     romajiBuilder.append(mappedTwoChar)
                     i += 2
-                    consumed = true
+                    continue
                 }
             }
 
-            if (!consumed && katakana[i] == 'ッ') {
-                val nextCharToDouble = nextKatakana?.getOrNull(0)
+            val char = kana[i]
+            if (char == 'ッ') {
+                // Double the consonant of whatever follows: within the same word first
+                // (ガッコウ -> gakkou), then the next token (マッ チャ -> maccha).
+                val nextInWord = kana.getOrNull(i + 1)?.takeIf { it != 'ッ' }
+                val nextCharToDouble = nextInWord
+                    ?: nextKatakana?.let(::normalizeJapaneseKana)?.getOrNull(0)
                 if (nextCharToDouble != null) {
                     val nextCharRomaji = KANA_ROMAJI_MAP[nextCharToDouble.toString()]?.getOrNull(0)?.toString()
                         ?: nextCharToDouble.toString()
-                    romajiBuilder.append(nextCharRomaji.lowercase().trim())
+                    romajiBuilder.append(nextCharRomaji.lowercase(Locale.ROOT).trim())
                 }
-                i += 1
-                consumed = true
+            } else {
+                romajiBuilder.append(KANA_ROMAJI_MAP[char.toString()] ?: char.toString())
             }
-
-            if (!consumed) {
-                val oneCharCandidate = katakana[i].toString()
-                val mappedOneChar = KANA_ROMAJI_MAP[oneCharCandidate]
-                if (mappedOneChar != null) {
-                    romajiBuilder.append(mappedOneChar)
-                } else {
-                    romajiBuilder.append(oneCharCandidate)
-                }
-                i += 1
-            }
+            i += 1
         }
-        return romajiBuilder.toString().lowercase()
+        return romajiBuilder.toString().lowercase(Locale.ROOT)
     }
 
     suspend fun romanizeKorean(text: String): String = withContext(Dispatchers.Default) {
@@ -484,8 +594,10 @@ object LyricsUtils {
         if (text.isEmpty()) return@withContext ""
         val builder = StringBuilder(text.length * 2)
         for (ch in text) {
-            if (ch in '\u4E00'..'\u9FFF') {
-                val py = Pinyin.toPinyin(ch).lowercase(Locale.getDefault())
+            if (isCjkIdeograph(ch)) {
+                // Pinyin comes back uppercase. Lowercase it with ROOT, not the device locale:
+                // on tr_TR, String.lowercase(tr_TR) maps "I" to "ı", so "NI" became "nı".
+                val py = Pinyin.toPinyin(ch).lowercase(Locale.ROOT)
                 builder.append(py).append(' ')
             } else {
                 builder.append(ch)
@@ -744,12 +856,39 @@ object LyricsUtils {
     fun isMacedonian(text: String): Boolean =
         matchesCyrillicLanguage(text, MACEDONIAN_CYRILLIC_LETTERS, MACEDONIAN_SPECIFIC_CYRILLIC_LETTERS)
 
-    fun isJapanese(text: String): Boolean {
-        return text.any { char ->
-            (char in '\u3040'..'\u309F') || // Hiragana
-                    (char in '\u30A0'..'\u30FF') || // Katakana
-                    (char in '\u4E00'..'\u9FFF') // CJK Unified Ideographs
-        }
+    /**
+     * True when [text] contains any Japanese kana (hiragana, katakana, or their halfwidth /
+     * phonetic-extension forms). Kana is the one reliable Japanese signal: a kanji-only
+     * line is indistinguishable from Chinese on its own.
+     */
+    fun hasKana(text: String): Boolean = text.any(::isKanaLetter)
+
+    /**
+     * Classifies a whole lyric sheet as Japanese. Per-line detection misread every
+     * kanji-only line of a Japanese sheet as Chinese (`isChinese`), which sent those lines
+     * to the pinyin romanizer instead of the Japanese tokenizer. Deciding once per sheet
+     * from the presence of kana keeps the kanji readings Japanese.
+     */
+    fun isJapaneseLyrics(lyrics: String): Boolean = hasKana(lyrics)
+
+    fun isJapanese(text: String): Boolean = text.any { char ->
+        isKanaLetter(char) || isCjkIdeograph(char)
+    }
+
+    /** Romanizer a CJK line needs. */
+    enum class CjkScript { JAPANESE, CHINESE, NONE }
+
+    /**
+     * Which romanizer one lyric line needs, given whether its whole sheet is Japanese.
+     *
+     * A kanji-only line is genuinely ambiguous on its own, so [japaneseSheet] decides it: in
+     * a sheet that contains kana anywhere, kanji are read by the Japanese tokenizer; only a
+     * sheet without a single kana can be Chinese and use pinyin.
+     */
+    fun cjkScriptFor(line: String, japaneseSheet: Boolean): CjkScript = when {
+        isJapanese(line) && !(isChinese(line) && !japaneseSheet) -> CjkScript.JAPANESE
+        isChinese(line) -> CjkScript.CHINESE
+        else -> CjkScript.NONE
     }
 
     fun isKorean(text: String): Boolean {
@@ -759,10 +898,19 @@ object LyricsUtils {
     }
 
     fun isChinese(text: String): Boolean {
-        if (text.isEmpty()) return false
-        val cjkCharCount = text.count { char -> char in '\u4E00'..'\u9FFF' }
-        val hiraganaKatakanaCount = text.count { char -> (char in '\u3040'..'\u309F') || (char in '\u30A0'..'\u30FF') }
-        return cjkCharCount > 0 && (hiraganaKatakanaCount.toDouble() / text.length.toDouble()) < 0.1
+        var ideographs = 0
+        var kana = 0
+        for (char in text) {
+            when {
+                isCjkIdeograph(char) -> ideographs++
+                isKanaLetter(char) -> kana++
+            }
+        }
+        if (ideographs == 0) return false
+        // The ratio must be measured against the CJK characters only: counting ASCII,
+        // digits, spaces, and punctuation diluted it, so a kanji-rich Japanese line with a
+        // little English in it fell under the threshold and was romanized as Chinese.
+        return kana.toDouble() / (ideographs + kana) < CHINESE_MAX_KANA_RATIO
     }
 
     fun isHindi(text: String): Boolean {

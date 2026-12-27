@@ -167,10 +167,9 @@ import com.hdemirbassmusic.music.lyrics.LyricsUtils
 import com.hdemirbassmusic.music.lyrics.LyricsUtils.findCurrentLineIndex
 import com.hdemirbassmusic.music.lyrics.LyricsUtils.isBelarusian
 import com.hdemirbassmusic.music.lyrics.LyricsUtils.isBulgarian
-import com.hdemirbassmusic.music.lyrics.LyricsUtils.isChinese
 import com.hdemirbassmusic.music.lyrics.LyricsUtils.isHindi
 import com.hdemirbassmusic.music.lyrics.LyricsUtils.isPunjabi
-import com.hdemirbassmusic.music.lyrics.LyricsUtils.isJapanese
+import com.hdemirbassmusic.music.lyrics.LyricsUtils.isJapaneseLyrics
 import com.hdemirbassmusic.music.lyrics.LyricsUtils.isKorean
 import com.hdemirbassmusic.music.lyrics.LyricsUtils.isKyrgyz
 import com.hdemirbassmusic.music.lyrics.LyricsUtils.isMacedonian
@@ -509,6 +508,9 @@ fun Lyrics(
             val isBelarusianLyrics = romanizeBelarusianLyrics && !romanizeCyrillicByLine && isBelarusian(lyrics)
             val isKyrgyzLyrics = romanizeKyrgyzLyrics && !romanizeCyrillicByLine && isKyrgyz(lyrics)
             val isMacedonianLyrics = romanizeMacedonianLyrics && !romanizeCyrillicByLine && isMacedonian(lyrics)
+            // A kanji-only line inside a Japanese sheet is not Chinese. The per-line kana
+            // ratio cannot tell them apart, so classify the sheet once from its kana.
+            val japaneseSheet = isJapaneseLyrics(lyrics)
 
             val entries = if (hasTimestamps) {
                 parseLyrics(lyrics)
@@ -530,8 +532,12 @@ fun Lyrics(
                     entry
                 }
 
-                if (romanizeJapaneseLyrics && isJapanese(text) && !isChinese(text)) {
-                    scope.launch { newEntry.romanizedTextFlow.value = romanizeJapanese(text) }
+                val cjkScript = LyricsUtils.cjkScriptFor(text, japaneseSheet)
+
+                if (romanizeJapaneseLyrics && cjkScript == LyricsUtils.CjkScript.JAPANESE) {
+                    scope.launch {
+                        romanizeJapanese(text)?.let { newEntry.romanizedTextFlow.value = it }
+                    }
                 }
 
                 if (romanizeKoreanLyrics && isKorean(text)) {
@@ -552,7 +558,7 @@ fun Lyrics(
                     scope.launch { newEntry.romanizedTextFlow.value = romanizeCyrillic(text) }
                 } else if (romanizeMacedonianLyrics && (if (romanizeCyrillicByLine) isMacedonian(text) else isMacedonianLyrics)) {
                     scope.launch { newEntry.romanizedTextFlow.value = romanizeCyrillic(text) }
-                } else if (romanizeChineseLyrics && isChinese(text)) {
+                } else if (romanizeChineseLyrics && cjkScript == LyricsUtils.CjkScript.CHINESE) {
                     scope.launch { newEntry.romanizedTextFlow.value = romanizeChinese(text) }
                 } else if (romanizeHindiLyrics && isHindi(text)) {
                     scope.launch { newEntry.romanizedTextFlow.value = romanizeHindi(text) }

@@ -10,48 +10,104 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
-import android.util.Log
 import android.widget.Toast
-import androidx.core.net.toUri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
-import com.hdemirbassmusic.music.ui.ios.compat.AppTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
-import com.music.innertube.YouTube
+import androidx.core.net.toUri
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.hdemirbassmusic.music.R
 import com.hdemirbassmusic.music.constants.DarkModeKey
 import com.hdemirbassmusic.music.library.PlaylistCommands
-import com.hdemirbassmusic.music.ui.screens.settings.DarkMode
+import com.hdemirbassmusic.music.ui.ios.compat.AppTheme
 import com.hdemirbassmusic.music.ui.screens.playlist.uriToByteArray
+import com.hdemirbassmusic.music.ui.screens.settings.DarkMode
 import com.hdemirbassmusic.music.utils.rememberEnumPreference
 import com.hdemirbassmusic.music.utils.reportException
+import com.music.innertube.YouTube
 import com.yalantis.ucrop.UCrop
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
 import io.ktor.client.plugins.ClientRequestException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.koin.compose.koinInject
 import timber.log.Timber
 import java.io.File
 
+private const val COVER_CROP_FILE_PREFIX = "playlist_cover_crop"
+
 /**
- * Sets up the pick → crop → save flow for a playlist cover and returns a lambda that
- * launches it. Saves to the DB thumbnail for local playlists; uploads to YouTube Music
- * for synced ones. Shared by the playlist header and the playlist menu.
+ * The crop that is currently being picked, kept in process scope instead of composition scope.
+ *
+ * UCropActivity runs in this process and writes the cropped JPEG to the destination file before
+ * it returns, so the file is the durable record of a confirmed crop. Composition state is not:
+ * `rememberSaveable` and `rememberCoroutineScope()` are both dropped when the composition that
+ * owns the picker is disposed, and it is disposed while the cropper is in front whenever the host
+ * activity is recreated or the menu that launched the picker closes. Every crop then landed in
+ * `cacheDir` and was never persisted, because the result callback had no destination left to look
+ * at and the save coroutine had been cancelled with its scope.
+ */
+internal object PlaylistCoverCropSession {
+    private val lock = Any()
+    private var pending: PendingCrop? = null
+    private var savingPlaylistId: String? = null
+
+    private data class PendingCrop(val playlistId: String, val destination: File)
+
+    /** Records the file UCrop is about to write, before the cropper opens. */
+    fun begin(playlistId: String, destination: File) {
+        synchronized(lock) {
+            pending = PendingCrop(playlistId, destination)
+            savingPlaylistId = null
+        }
+    }
+
+    /** The destination waiting for [playlistId], if the cropper has not reported back yet. */
+    fun pendingFor(playlistId: String): File? = synchronized(lock) {
+        pending?.takeIf { it.playlistId == playlistId }?.destination
+    }
+
+    /**
+     * Claims [crop] for [playlistId] so exactly one caller persists it; returns false when a save
+     * for that playlist is already running. A written crop is always accepted, so a result that
+     * arrives after the pending destination was replaced is still persisted.
+     */
+    fun claim(playlistId: String, crop: File): Boolean = synchronized(lock) {
+        if (savingPlaylistId == playlistId) return@synchronized false
+        if (pending?.destination?.absolutePath == crop.absolutePath) pending = null
+        savingPlaylistId = playlistId
+        true
+    }
+
+    fun release(playlistId: String) {
+        synchronized(lock) {
+            if (savingPlaylistId == playlistId) savingPlaylistId = null
+        }
+    }
+
+    fun clear(playlistId: String) {
+        synchronized(lock) {
+            if (pending?.playlistId == playlistId) pending = null
+        }
+    }
+}
+
+/**
+ * Sets up the pick → crop → save flow for a playlist cover and returns a lambda that launches it.
+ * The cover is saved to the DB thumbnail for local playlists, and uploaded to YouTube Music for
+ * synced ones.
  *
  * @param onError surfaces a message (e.g. HTTP failure) to the caller.
+ * @param onCoverSaved receives the stored cover uri once the playlist row points at it.
  */
 @Composable
 fun rememberPlaylistCoverPicker(
@@ -63,188 +119,213 @@ fun rememberPlaylistCoverPicker(
 ): () -> Unit {
     val context = LocalContext.current
     val playlistCommands: PlaylistCommands = koinInject()
+    // App scope, not the composition scope: copying the crop out of cacheDir and writing the
+    // playlist row must finish even when this screen's composition goes away mid-save.
+    val appScope: CoroutineScope = koinInject()
     val (darkMode) = rememberEnumPreference(DarkModeKey, DarkMode.AUTO)
     val darkTheme = darkMode == DarkMode.ON || (darkMode == DarkMode.AUTO && isSystemInDarkTheme())
     val cropColor = AppTheme.colorScheme
-    val scope = rememberCoroutineScope()
 
-    // Saveable so a configuration change / recreation while UCrop sits on top does
-    // not lose the destination uri: the crop callback falls back to it, and the
-    // ON_RESUME recovery below salvages the crop from it if the callback is lost.
-    var pendingCropDestUri by rememberSaveable { mutableStateOf<String?>(null) }
-
-    // Every failure path is loud: the caller's onError plus a Toast -- so a
-    // missing onError or dead SnackbarHost can never swallow a failed cover
-    // save silently again. (Log.w is kept for devices that allow logcat;
-    // Samsung suppresses app logcat entirely, hence the Toast.)
     fun failSavingCover() {
         val message = context.getString(R.string.playlist_cover_save_failed)
-        Log.w("COVER_DEBUG", message)
-        onError(message)
         Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        onError(message)
     }
 
-    // Persists a finished crop and updates the DB, launched directly in this
-    // composable's scope from the crop callback (and from the ON_RESUME
-    // recovery). This used to bounce through a mutableStateOf<Uri?> read by a
-    // LaunchedEffect(result.value): a lost/cancelled effect silently dropped
-    // the save -- on-device, cache/playlist_cover_crop_*.jpg files were
-    // written by UCropActivity on every attempt but, after the first success,
-    // never reached files/playlist_covers/ and no error was shown.
-    fun handleCroppedCover(output: Uri, confirmedOk: Boolean, hasCropError: Boolean) {
-        // Consume the pending destination first (main thread) so the callback
-        // and the recovery path cannot handle the same crop twice.
-        pendingCropDestUri = null
-        scope.launch {
-            withContext(Dispatchers.IO) {
-                val destFile = output.takeIf { it.scheme == "file" }?.path?.let { File(it) }
-                val written = destFile?.let { it.exists() && it.length() > 0L } ?: false
-                // UCropActivity writes the cropped JPEG to the dest file before
-                // returning, so a written, non-empty dest means the user
-                // confirmed -- persist even if the result code came back
-                // CANCELED. No file + CANCELED + no error is a plain user
-                // back-out of the cropper: stay silent.
-                val canPersist = !hasCropError && (written || destFile == null)
-                if (!canPersist) {
-                    destFile?.delete()
-                    if (hasCropError || confirmedOk) {
-                        withContext(Dispatchers.Main) { failSavingCover() }
-                    }
-                    return@withContext
-                }
-                val localUri = persistPlaylistCover(context, output, playlistId)
-                if (localUri == null) {
-                    destFile?.delete()
-                    withContext(Dispatchers.Main) { failSavingCover() }
-                    return@withContext
-                }
-                val updated = playlistCommands.updatePlaylistThumbnail(playlistId, localUri.toString())
-                Log.w("COVER_DEBUG", "DB thumbnail update result=$updated playlistId=$playlistId")
-                if (!updated) {
-                    Timber.w("Playlist cover saved to disk but playlist $playlistId no longer exists")
-                    destFile?.delete()
-                    withContext(Dispatchers.Main) { failSavingCover() }
-                    return@withContext
-                }
+    /** Best effort: the local cover is already stored when this runs. */
+    suspend fun uploadCoverToYouTube(cropped: Uri) {
+        if (browseId == null || !isEditable) return
+        val bytes = withContext(Dispatchers.IO) { uriToByteArray(context, cropped) } ?: return
+        val result = withContext(Dispatchers.IO) { YouTube.uploadCustomThumbnailLink(browseId, bytes) }
+        result.onFailure { error ->
+            if (error is ClientRequestException) {
                 withContext(Dispatchers.Main) {
-                    onCoverSaved(localUri.toString())
+                    onError("${error.response.status.value} ${error.response.status.description}")
                 }
-                // Owned/synced playlists: also push the cover to YouTube (best-effort).
-                // Reads the cropped cache file, so it must run before cleanup below.
-                if (browseId != null && isEditable) {
-                    val bytes = uriToByteArray(context, output)
-                    if (bytes != null) {
-                        YouTube.uploadCustomThumbnailLink(browseId, bytes)
-                            .onFailure {
-                                if (it is ClientRequestException) {
-                                    onError("${it.response.status.value} ${it.response.status.description}")
-                                }
-                                reportException(it)
-                            }
-                    }
+            }
+            reportException(error)
+        }
+    }
+
+    /**
+     * Persists a confirmed crop and points the playlist at it. Returns nothing; failures are
+     * reported through [failSavingCover] exactly once.
+     */
+    fun persistCover(cropped: File) {
+        if (playlistId.isEmpty() || !PlaylistCoverCropSession.claim(playlistId, cropped)) return
+        val croppedUri = cropped.toUri()
+        appScope.launch {
+            try {
+                val saved = withContext(Dispatchers.IO) {
+                    saveCroppedPlaylistCover(context, playlistCommands, playlistId, croppedUri)
                 }
-                // The crop temp in cacheDir is consumed now; delete it (and any
-                // orphans from earlier dropped results) so cacheDir cannot leak.
-                destFile?.delete()
-                context.cacheDir.listFiles { it.name.startsWith("playlist_cover_crop_") }
-                    ?.forEach { it.delete() }
+                if (saved == null) {
+                    withContext(Dispatchers.Main) { failSavingCover() }
+                    return@launch
+                }
+                withContext(Dispatchers.Main) { onCoverSaved(saved) }
+                // Reads the cropped cache file, so it has to run before the cleanup below.
+                uploadCoverToYouTube(croppedUri)
+            } finally {
+                withContext(NonCancellable + Dispatchers.IO) {
+                    // Keep the destination of a crop the user already started meanwhile.
+                    deleteCoverCrops(
+                        context = context,
+                        playlistId = playlistId,
+                        keep = PlaylistCoverCropSession.pendingFor(playlistId),
+                    )
+                }
+                PlaylistCoverCropSession.release(playlistId)
             }
         }
+    }
+
+    /**
+     * Saves a crop that UCrop finished writing but whose activity result never reached this
+     * composition: the pending destination, or a crop file left in cacheDir by an earlier
+     * process. A written file is always a user-confirmed crop — UCrop only writes on crop.
+     */
+    fun recoverWrittenCover() {
+        if (playlistId.isEmpty()) return
+        val pending = PlaylistCoverCropSession.pendingFor(playlistId)
+        if (pending != null) {
+            // A crop is in flight for this playlist, so only its own destination may be saved:
+            // a leftover file here would be an older pick, not the one the user is cropping.
+            if (isWrittenCoverCrop(pending)) persistCover(pending)
+            return
+        }
+        findWrittenCoverCrop(context, playlistId)?.let(::persistCover)
     }
 
     val cropLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
-    ) { res ->
-        val pendingUri = pendingCropDestUri?.let { runCatching { it.toUri() }.getOrNull() }
-        val cropError = res.data?.let { runCatching { UCrop.getError(it) }.getOrNull() }
-        val output = res.data?.let { runCatching { UCrop.getOutput(it) }.getOrNull() } ?: pendingUri
-        // TEMP diagnostic: show the raw UCrop result on-device (some OEMs
-        // suppress app logcat entirely, so Log.w alone is invisible there).
-        Toast.makeText(
-            context,
-            "Crop result: code=${res.resultCode} output=${output != null} error=${cropError != null}",
-            Toast.LENGTH_SHORT,
-        ).show()
+    ) { result ->
+        val data = result.data
+        val cropError = data?.let { runCatching { UCrop.getError(it) }.getOrNull() }
+        val output = data?.let { runCatching { UCrop.getOutput(it) }.getOrNull() }
+        // The pending destination is the file UCrop writes, so it is also the fallback when the
+        // result carries no data (an activity recreation drops the extras but not the file).
+        val cropped = output?.takeIf { it.scheme == "file" }?.path?.let(::File)
+            ?: PlaylistCoverCropSession.pendingFor(playlistId)
+
         when {
             cropError != null -> {
-                Log.w("COVER_DEBUG", "UCrop failed: ${cropError.message}")
-                pendingUri?.takeIf { it.scheme == "file" }?.path?.let { File(it) }?.delete()
-                pendingCropDestUri = null
+                Timber.w(cropError, "Cropping the playlist cover for %s failed", playlistId)
+                cropped?.delete()
+                PlaylistCoverCropSession.clear(playlistId)
                 failSavingCover()
             }
-            output != null -> handleCroppedCover(
-                output,
-                confirmedOk = res.resultCode == Activity.RESULT_OK,
-                hasCropError = false,
-            )
-            res.resultCode == Activity.RESULT_CANCELED -> {
-                // User backed out of the cropper: clear the pending dest so the
-                // recovery path cannot resurrect it, and stay silent.
-                pendingUri?.takeIf { it.scheme == "file" }?.path?.let { File(it) }?.delete()
-                pendingCropDestUri = null
+            // Persist whenever the cropper actually wrote a file, including when the result came
+            // back as CANCELED: a written crop means the user confirmed it.
+            cropped != null && isWrittenCoverCrop(cropped) -> persistCover(cropped)
+            result.resultCode == Activity.RESULT_CANCELED -> {
+                // Backed out of the cropper: nothing was written, so stay silent.
+                PlaylistCoverCropSession.clear(playlistId)
             }
             else -> {
-                pendingCropDestUri = null
+                PlaylistCoverCropSession.clear(playlistId)
                 failSavingCover()
             }
         }
     }
 
-    // Recovery for a lost crop callback: if the host activity was recreated
-    // while UCropActivity was in front (the pending activity result is then
-    // dropped for a launcher whose registration did not survive), the callback
-    // above never fires -- but the saveable pending destination and UCrop's
-    // written file are both still there on resume. Persist from them. If the
-    // file is not written yet (resume right after the photo picker, crop still
-    // in flight), do nothing and keep waiting for the real callback.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        val pending = pendingCropDestUri ?: return@LifecycleEventEffect
-        val uri = runCatching { pending.toUri() }.getOrNull() ?: return@LifecycleEventEffect
-        val file = uri.takeIf { it.scheme == "file" }?.path?.let { File(it) }
-        if (file != null && file.exists() && file.length() > 0L) {
-            handleCroppedCover(uri, confirmedOk = false, hasCropError = false)
-        }
+        recoverWrittenCover()
     }
 
     val pickLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        Log.w("COVER_DEBUG", "Photo picker returned uri=$uri")
-        uri?.let { sourceUri ->
-            val destFile = File(context.cacheDir, "playlist_cover_crop_${System.currentTimeMillis()}.jpg")
-            // App-private cacheDir: UCropActivity runs in this process, so a plain
-            // file:// destination skips FileProvider write/grant behavior entirely.
-            val destUri = destFile.toUri()
-            pendingCropDestUri = destUri.toString()
-            val options = UCrop.Options().apply {
-                setCompressionFormat(Bitmap.CompressFormat.JPEG)
-                setCompressionQuality(90)
-                setHideBottomControls(true)
-                setToolbarTitle(context.getString(R.string.edit_playlist_cover))
-                setStatusBarLight(!darkTheme)
-                setToolbarColor(cropColor.surface.toArgb())
-                setToolbarWidgetColor(cropColor.inverseSurface.toArgb())
-                setRootViewBackgroundColor(cropColor.surface.toArgb())
-                setLogoColor(cropColor.surface.toArgb())
-            }
-            val intent = UCrop.of(sourceUri, destUri)
-                .withAspectRatio(1f, 1f)
-                .withOptions(options)
-                .getIntent(context)
-            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            intent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-            Log.w("COVER_DEBUG", "Launching UCrop dest=$destUri")
-            cropLauncher.launch(intent)
+    ) { pickedUri ->
+        if (pickedUri == null) return@rememberLauncherForActivityResult
+        val destination = File(context.cacheDir, coverCropFileName(playlistId, System.currentTimeMillis()))
+        PlaylistCoverCropSession.begin(playlistId, destination)
+        // Drop crops this playlist left behind; this one is written by the cropper next.
+        appScope.launch(Dispatchers.IO) {
+            deleteCoverCrops(context, playlistId, keep = destination)
         }
+        val options = UCrop.Options().apply {
+            setCompressionFormat(Bitmap.CompressFormat.JPEG)
+            setCompressionQuality(90)
+            setHideBottomControls(true)
+            setToolbarTitle(context.getString(R.string.edit_playlist_cover))
+            setStatusBarLight(!darkTheme)
+            setToolbarColor(cropColor.surface.toArgb())
+            setToolbarWidgetColor(cropColor.inverseSurface.toArgb())
+            setRootViewBackgroundColor(cropColor.surface.toArgb())
+            setLogoColor(cropColor.surface.toArgb())
+        }
+        // 1:1 is enforced by UCrop's target aspect ratio (freestyle cropping stays disabled).
+        // App-private cacheDir as the destination: UCropActivity runs in this process, so a plain
+        // file:// uri skips FileProvider grants entirely.
+        val intent = UCrop.of(pickedUri, destination.toUri())
+            .withAspectRatio(1f, 1f)
+            .withOptions(options)
+            .getIntent(context)
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        cropLauncher.launch(intent)
     }
 
-    return {
-        Log.w("COVER_DEBUG", "Cover picker tapped playlistId=$playlistId")
-        pickLauncher.launch(
-            PickVisualMediaRequest(mediaType = ActivityResultContracts.PickVisualMedia.ImageOnly)
-        )
+    return remember(pickLauncher, playlistId) {
+        {
+            if (playlistId.isNotEmpty()) {
+                pickLauncher.launch(
+                    PickVisualMediaRequest(mediaType = ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
+            }
+        }
     }
 }
+
+/**
+ * Persists [cropped] into filesDir and points the playlist row at it.
+ *
+ * Cancellation is the caller's business: the crop stays on disk until the caller deletes it.
+ * Returns the stored cover uri, or null when the copy or the DB write failed.
+ */
+internal suspend fun saveCroppedPlaylistCover(
+    context: Context,
+    playlistCommands: PlaylistCommands,
+    playlistId: String,
+    cropped: Uri,
+): String? {
+    val stored = persistPlaylistCover(context, cropped, playlistId) ?: return null
+    if (!playlistCommands.updatePlaylistThumbnail(playlistId, stored.toString())) {
+        // The playlist row is gone; do not leave a cover nothing can reference.
+        stored.path?.let { runCatching { File(it).delete() } }
+        return null
+    }
+    return stored.toString()
+}
+
+/** True for a cropped file UCrop has finished writing. UCrop writes the file only on crop. */
+internal fun isWrittenCoverCrop(file: File): Boolean = file.isFile && file.length() > 0L
+
+/** Crop files cached for [playlistId], newest first. */
+internal fun coverCropFiles(context: Context, playlistId: String): List<File> {
+    val safeId = safePlaylistCoverId(playlistId)
+    return context.cacheDir.listFiles { file -> isCoverCropFileFor(file.name, safeId) }
+        ?.sortedByDescending { it.lastModified() }
+        .orEmpty()
+}
+
+/** The newest written crop cached for [playlistId], if any. */
+internal fun findWrittenCoverCrop(context: Context, playlistId: String): File? =
+    coverCropFiles(context, playlistId).firstOrNull { isWrittenCoverCrop(it) }
+
+/** Deletes every cached crop for [playlistId], except [keep]. Never touches filesDir covers. */
+internal fun deleteCoverCrops(context: Context, playlistId: String, keep: File? = null) {
+    coverCropFiles(context, playlistId).forEach { file ->
+        if (file != keep) runCatching { file.delete() }
+    }
+}
+
+/** Timestamped crop filename, attributed to its playlist so it survives a process restart. */
+internal fun coverCropFileName(playlistId: String, timestampMillis: Long): String =
+    "${COVER_CROP_FILE_PREFIX}_${safePlaylistCoverId(playlistId)}_$timestampMillis.jpg"
+
+/** True for a cached crop of [safeId] (see [safePlaylistCoverId]). */
+internal fun isCoverCropFileFor(fileName: String, safeId: String): Boolean =
+    fileName.startsWith("${COVER_CROP_FILE_PREFIX}_${safeId}_") && fileName.endsWith(".jpg")
 
 /** Filesystem-safe playlist id for cover filenames: every unsafe char becomes `_`. */
 internal fun safePlaylistCoverId(playlistId: String): String =
@@ -286,7 +367,7 @@ internal fun persistPlaylistCover(
             true
         } ?: false
         if (!copied || tmp.length() == 0L) {
-            Log.w("COVER_DEBUG", "Persist playlist cover: no data copied from $src")
+            Timber.w("Playlist cover %s could not be read from %s", playlistId, src)
             tmp.delete()
             return null
         }
@@ -305,7 +386,7 @@ internal fun persistPlaylistCover(
         throw e
     } catch (e: Exception) {
         tmp.delete()
-        Timber.e(e, "Failed to persist playlist cover for $playlistId")
+        Timber.e(e, "Failed to persist playlist cover for %s", playlistId)
         return null
     }
 }
