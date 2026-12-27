@@ -1075,6 +1075,9 @@
 
 <!--    changelog-->
     <string name="error_loading_changelog">Error loading changelog</string>
+    <string name="changelog_http_error">HTTP %1$d — no changelog found for %2$s</string>
+    <string name="changelog_network_error">Network error (%1$s) — check your connection and try again</string>
+    <string name="changelog_not_found">No changelog is published for %1$s yet.</string>
     <string name="no_old_releases_with_changelog">No old releases with changelog found</string>
     <string name="failed_to_fetch_changelog">Failed to fetch changelog</string>
     <string name="changelog_title">Changelog</string>

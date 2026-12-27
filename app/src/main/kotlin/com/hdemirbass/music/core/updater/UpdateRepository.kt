@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -49,6 +50,7 @@ class UpdateRepository(
     fun initialize() {
         if (!initialized.compareAndSet(false, true)) return
         scope.launch {
+          try {
             val enabled = isGitHubBuild()
             if (!enabled) { mutableState.update { it.copy(enabled = false) }; restored.complete(Unit); return@launch }
             val cached = store.release
@@ -60,7 +62,8 @@ class UpdateRepository(
                 mutableState.update { it.copy(release = cached, phase = if (ready) UpdatePhase.READY else UpdatePhase.AVAILABLE,
                     floatingVisible = store.shouldPrompt(cached.id, System.currentTimeMillis())) }
             }
-            val existingWork = workManager.getWorkInfosForUniqueWorkFlow(WORK_NAME).first()
+            mutableState.update { it.copy(lastCheckedAtMillis = store.lastCheck.takeIf { last -> last > 0 }) }
+            val existingWork = withTimeoutOrNull(5_000) { workManager.getWorkInfosForUniqueWorkFlow(WORK_NAME).first() } ?: emptyList()
             val activeWork = existingWork.firstOrNull { it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED }
             if (activeWork != null && store.workId == activeWork.id.toString() && cached != null) {
                 mutableState.update { it.copy(phase = if (activeWork.state == WorkInfo.State.RUNNING) UpdatePhase.DOWNLOADING else UpdatePhase.QUEUED) }
@@ -91,43 +94,69 @@ class UpdateRepository(
                     if (result != null) mutableState.update { it.copy(phase = result.phase, error = result.error) }
                 }
             }
+          } finally {
+            // check()/download() await this; a failed restore must never leave taps hanging silently.
+            restored.complete(Unit)
+          }
         }
     }
 
-    fun check(manual: Boolean = false) = scope.launch {
-        restored.await()
-        lock.withLock {
-            if (!isGitHubBuild()) { mutableState.update { it.copy(enabled = false) }; return@withLock }
-            val now = System.currentTimeMillis()
-            refreshPrompt(now)
-            if (UpdatePolicy.isTransfer(state.value.phase)) return@withLock
-            if (!manual && (!getAutoUpdateCheckSetting(context) || now - store.lastCheck < UpdatePolicy.CHECK_INTERVAL_MILLIS || now - store.lastAttempt < 60_000)) return@withLock
-            store.lastAttempt = now
-            mutableState.update { it.copy(phase = UpdatePhase.CHECKING, error = null) }
-            try {
-                val release = source.latest(getBetaUpdatesSetting(context))
-                if (release?.id != store.release?.id) { store.readyPath = null; store.workId = null }
-                store.release = release
-                store.lastCheck = now
-                saveLastCheckedTime(context, Instant.ofEpochMilli(now).toString())
-                saveUpdateAvailableState(context, release != null)
-                mutableState.value = UpdateUiState(release = release,
-                    phase = if (release == null) UpdatePhase.IDLE else if (readyFile() != null) UpdatePhase.READY else UpdatePhase.AVAILABLE,
-                    floatingVisible = release != null && store.shouldPrompt(release.id, now))
-                if (release != null && getUpdateNotificationsSetting(context) && getLastNotifiedUpdateTag() != release.id && store.shouldPrompt(release.id, now)) {
-                    UpdateNotificationHelper.showUpdateNotification(context, release.version)
-                    saveLastNotifiedUpdateTag(release.id)
+    fun check(manual: Boolean = false) {
+        val current = mutableState.value
+        if (current.phase == UpdatePhase.CHECKING || UpdatePolicy.isTransfer(current.phase)) return
+        // Visible feedback in the same frame as the tap, before any await/lock: double-taps
+        // from here on see CHECKING and return above instead of racing a second request.
+        if (current.enabled) {
+            mutableState.update { it.copy(phase = UpdatePhase.CHECKING, error = null, errorHttpCode = null) }
+        }
+        scope.launch {
+            if (!isGitHubBuild()) {
+                mutableState.update { it.copy(enabled = false, phase = UpdatePhase.IDLE, error = null, errorHttpCode = null) }
+                return@launch
+            }
+            withTimeoutOrNull(5_000) { restored.await() }
+            lock.withLock {
+                if (!isGitHubBuild()) { mutableState.update { it.copy(enabled = false, phase = UpdatePhase.IDLE, error = null, errorHttpCode = null) }; return@withLock }
+                val now = System.currentTimeMillis()
+                refreshPrompt(now)
+                if (UpdatePolicy.isTransfer(state.value.phase)) {
+                    mutableState.update { it.copy(phase = state.value.phase.takeIf { phase -> phase != UpdatePhase.CHECKING } ?: UpdatePhase.IDLE) }
+                    return@withLock
                 }
-            } catch (cancelled: CancellationException) { throw cancelled
-            } catch (error: Exception) {
-                mutableState.update { it.copy(phase = if (it.release == null) UpdatePhase.FAILED else if (readyFile() != null) UpdatePhase.READY else UpdatePhase.AVAILABLE,
-                    error = (error as? UpdateException)?.failure ?: UpdateFailure.NETWORK) }
+                if (!manual && (!getAutoUpdateCheckSetting(context) || now - store.lastCheck < UpdatePolicy.CHECK_INTERVAL_MILLIS || now - store.lastAttempt < 60_000)) {
+                    // Automatic callers stay silent, but undo the optimistic CHECKING state.
+                    mutableState.update { it.copy(phase = if (it.release == null) UpdatePhase.IDLE else if (readyFile() != null) UpdatePhase.READY else UpdatePhase.AVAILABLE) }
+                    return@withLock
+                }
+                store.lastAttempt = now
+                mutableState.update { it.copy(phase = UpdatePhase.CHECKING, error = null, errorHttpCode = null) }
+                try {
+                    val release = source.latest(getBetaUpdatesSetting(context))
+                    if (release?.id != store.release?.id) { store.readyPath = null; store.workId = null }
+                    store.release = release
+                    store.lastCheck = now
+                    saveLastCheckedTime(context, Instant.ofEpochMilli(now).toString())
+                    saveUpdateAvailableState(context, release != null)
+                    mutableState.value = UpdateUiState(release = release,
+                        phase = if (release == null) UpdatePhase.IDLE else if (readyFile() != null) UpdatePhase.READY else UpdatePhase.AVAILABLE,
+                        floatingVisible = release != null && store.shouldPrompt(release.id, now),
+                        lastCheckedAtMillis = now)
+                    if (release != null && getUpdateNotificationsSetting(context) && getLastNotifiedUpdateTag() != release.id && store.shouldPrompt(release.id, now)) {
+                        UpdateNotificationHelper.showUpdateNotification(context, release.version)
+                        saveLastNotifiedUpdateTag(release.id)
+                    }
+                } catch (cancelled: CancellationException) { throw cancelled
+                } catch (error: Exception) {
+                    mutableState.update { it.copy(phase = if (it.release == null) UpdatePhase.FAILED else if (readyFile() != null) UpdatePhase.READY else UpdatePhase.AVAILABLE,
+                        error = (error as? UpdateException)?.failure ?: UpdateFailure.NETWORK,
+                        errorHttpCode = (error as? UpdateException)?.httpCode) }
+                }
             }
         }
     }
 
     fun download() = scope.launch {
-        restored.await()
+        withTimeoutOrNull(5_000) { restored.await() }
         lock.withLock {
             val release = state.value.release ?: return@withLock
             if (!state.value.enabled || UpdatePolicy.isTransfer(state.value.phase)) return@withLock

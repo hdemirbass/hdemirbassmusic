@@ -36,7 +36,9 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Alignment
+import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.widget.Toast
 import android.net.Uri
 import androidx.compose.foundation.text.ClickableText
 import androidx.compose.ui.platform.LocalContext
@@ -44,6 +46,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.core.content.ContextCompat
+import com.hdemirbassmusic.music.R
 import com.hdemirbassmusic.music.core.updater.extractUrls
 @Composable
 fun AnimatedActionButton(
@@ -222,7 +225,11 @@ fun ChangelogItem(
                 text = annotatedText,
                 onClick = { offset ->
                     annotatedText.getStringAnnotations("URL", offset, offset).firstOrNull()?.let {
-                        ContextCompat.startActivity(context, Intent(Intent.ACTION_VIEW, Uri.parse(it.item)), null)
+                        try {
+                            ContextCompat.startActivity(context, Intent(Intent.ACTION_VIEW, Uri.parse(it.item)), null)
+                        } catch (_: ActivityNotFoundException) {
+                            Toast.makeText(context, R.string.open_link_failed, Toast.LENGTH_SHORT).show()
+                        }
                     }
                 },
                 style = AppTheme.typography.bodyMedium.copy(color = AppTheme.colorScheme.onSurface)

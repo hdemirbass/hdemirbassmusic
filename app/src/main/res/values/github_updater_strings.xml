@@ -19,4 +19,9 @@
     <string name="updater_unavailable">This update is no longer available. Check for updates again.</string>
     <string name="updater_metadata_failed">The release information could not be verified. Please try again later.</string>
     <string name="updater_channel_disabled">Use your installation source to update this build.</string>
+    <string name="updater_up_to_date">You\'re up to date (%1$s)</string>
+    <string name="updater_never_checked">Tap Check for update to see whether a newer version is available.</string>
+    <string name="updater_error_with_http">%1$s (HTTP %2$d)</string>
+    <string name="updater_not_found">No update information was found on GitHub.</string>
+    <string name="open_link_failed">No app available to open this link.</string>
 </resources>
