@@ -98,6 +98,27 @@ class JapaneseRomanizationTest {
     }
 
     @Test
+    fun lineSplittingDoesNotDefeatSheetDetection() {
+        // The parser hands back one entry per line (see TimedLyricsParser.parse), so the kanji-only
+        // lines can only be classified from the whole sheet, never on their own.
+        val lyrics = """
+            [00:01.00]東京の夜
+            [00:05.00]君の名前を呼ぶ
+            [00:09.00]just a whisper
+        """.trimIndent()
+        val japaneseSheet = LyricsUtils.isJapaneseLyrics(lyrics)
+
+        val scripts = TimedLyricsParser.parse(lyrics).map { entry ->
+            LyricsUtils.cjkScriptFor(entry.text, japaneseSheet)
+        }
+
+        assertEquals(
+            listOf(CjkScript.JAPANESE, CjkScript.JAPANESE, CjkScript.NONE),
+            scripts,
+        )
+    }
+
+    @Test
     fun turkishLocaleDoesNotBreakRomanization() = runBlocking {
         val default = Locale.getDefault()
         try {
