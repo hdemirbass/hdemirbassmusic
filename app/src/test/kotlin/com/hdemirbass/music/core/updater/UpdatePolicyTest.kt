@@ -6,6 +6,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Locale
 
 class UpdatePolicyTest {
 
@@ -53,6 +54,84 @@ class UpdatePolicyTest {
         assertNull(UpdatePolicy.releaseVersionCode("2.0.x"))
         assertNull(UpdatePolicy.releaseVersionCode("2.0.7", nightlyRun = 9_999))
         assertNull(UpdatePolicy.releaseVersionCode("2.0.7", nightlyRun = -1))
+    }
+
+    @Test
+    fun versionComparisonIsNumericNotLexicographic() {
+        assertTrue(UpdatePolicy.compareVersions("2.2.0", "2.3.0")!! < 0)
+        assertTrue(UpdatePolicy.compareVersions("v2.3.0", "2.2.0")!! > 0)
+        assertTrue(UpdatePolicy.compareVersions("2.10.0", "2.9.0")!! > 0)
+        assertEquals(0, UpdatePolicy.compareVersions("v2.3.0", "2.3.0"))
+        assertEquals(0, UpdatePolicy.compareVersions("2.2.0-Shaly", "2.2.0"))
+        assertTrue(UpdatePolicy.isNewerVersion("v2.3.0", "2.2.0"))
+        assertFalse(UpdatePolicy.isNewerVersion("2.2.0", "2.2.0"))
+        assertFalse(UpdatePolicy.isNewerVersion("2.9.0", "2.10.0"))
+        assertNull(UpdatePolicy.compareVersions("nightly", "2.2.0"))
+        assertNull(UpdatePolicy.compareVersions("2.2", "2.2.0"))
+    }
+
+    @Test
+    fun versionCodeForTagHandlesPrefixesAndChannelSuffixes() {
+        assertEquals(203_009_999L, UpdatePolicy.versionCodeForTag("v2.3.0"))
+        assertEquals(203_009_999L, UpdatePolicy.versionCodeForTag("2.3.0"))
+        assertEquals(203_009_999L, UpdatePolicy.versionCodeForTag(" V2.3.0 "))
+        assertEquals(202_009_999L, UpdatePolicy.versionCodeForTag("v2.2.0-Shaly"))
+        assertNull(UpdatePolicy.versionCodeForTag("v2.30-Shaly-prerelease"))
+        assertNull(UpdatePolicy.versionCodeForTag("nightly"))
+        assertEquals(200_079_999L, UpdatePolicy.releaseVersionCode("V2.0.7"))
+    }
+
+    @Test
+    fun assetNameInferenceCoversCanonicalAndManualNames() {
+        assertEquals("foss", UpdatePolicy.inferVariant("hdemirbassmusic-universal-foss.apk"))
+        assertEquals("gms", UpdatePolicy.inferVariant("hdemirbassmusic-arm32-gms.apk"))
+        assertEquals("foss", UpdatePolicy.inferVariant("hdemirbassmusicv2.3.0arm64fossgit.apk"))
+        assertEquals("gms", UpdatePolicy.inferVariant("hdemirbassv2.0.7musicshalygmsrelease.apk"))
+        assertNull(UpdatePolicy.inferVariant("hdemirbassmusic-arm64.apk"))
+        assertEquals(listOf("arm64-v8a", "x86_64"), UpdatePolicy.inferAbis("hdemirbassmusic-universal-foss.apk"))
+        assertEquals(listOf("arm64-v8a"), UpdatePolicy.inferAbis("hdemirbassmusicv2.3.0arm64fossgit.apk"))
+        assertEquals(listOf("armeabi-v7a"), UpdatePolicy.inferAbis("hdemirbassmusic-arm32-foss.apk"))
+        assertEquals(listOf("x86_64"), UpdatePolicy.inferAbis("hdemirbassmusic-x86_64-gms.apk"))
+        // Unknown ABI token: assume every shipped ABI; ApkVerifier rejects a mismatch visibly.
+        assertEquals(listOf("arm64-v8a", "armeabi-v7a", "x86_64"), UpdatePolicy.inferAbis("hdemirbassmusicv2.3.0shalyfossprerelease.apk"))
+    }
+
+    @Test
+    fun versionAndAssetNameParsingIsTurkishLocaleSafe() {
+        val previous = Locale.getDefault()
+        try {
+            // tr_TR lowercases "I" to dotless "ı"; UNIVERSAL must not become "unıversal".
+            Locale.setDefault(Locale.forLanguageTag("tr-TR"))
+            assertEquals(listOf("arm64-v8a", "x86_64"), UpdatePolicy.inferAbis("hdemirbassmusic-UNIVERSAL-FOSS.apk"))
+            assertEquals("gms", UpdatePolicy.inferVariant("hdemirbassmusic-UNIVERSAL-GMS.apk"))
+            assertEquals(203_009_999L, UpdatePolicy.versionCodeForTag("V2.3.0"))
+            assertTrue(UpdatePolicy.isNewerVersion("v2.3.0", "2.2.0"))
+        } finally {
+            Locale.setDefault(previous)
+        }
+    }
+
+    @Test
+    fun releaseNotesMarkdownBecomesChangelogSections() {
+        val sections = parseReleaseNotesMarkdown(
+            """
+            ## What's New
+
+            - **Smoother navigation:** Improved fluidity.
+            1. Replay fix
+            Plain line
+
+            ## Fixes
+            - Reliable favorites
+            """.trimIndent(),
+        )
+        assertEquals(2, sections.size)
+        assertEquals("What's New", sections[0].title)
+        assertEquals(listOf("**Smoother navigation:** Improved fluidity.", "Replay fix", "Plain line"), sections[0].items)
+        assertEquals("Fixes", sections[1].title)
+        assertEquals(listOf("Reliable favorites"), sections[1].items)
+        assertTrue(parseReleaseNotesMarkdown("").isEmpty())
+        assertTrue(parseReleaseNotesMarkdown(null).isEmpty())
     }
 
     @Test

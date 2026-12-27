@@ -208,11 +208,78 @@ class GitHubReleaseSourceTest {
     }
 
     @Test
-    fun releasesWithoutUpdaterMetadataAreSkippedWithoutFetching() {
-        val bare = release(1, "2.0.7", 200_079_999, withManifest = false)
+    fun manualReleaseWithoutUpdaterMetadataIsOfferedFromApiAssets() {
+        // v2.3.0 was published manually: one APK asset, no updater.json. It must still be offered,
+        // built from the API digest/size and the tag-derived versionCode, without any manifest fetch.
+        val bare = release(1, "2.3.0", 203_009_999, withManifest = false)
         val fetcher = fetcherFor(bare)
-        assertNull(GitHubReleaseSource.selectRelease(releasesJson(bare), false, target, fetcher))
+        val selected = GitHubReleaseSource.selectRelease(releasesJson(bare), false, target, fetcher)
+        assertEquals("2.3.0", selected!!.version)
+        assertEquals("hdemirbassmusic-universal-foss.apk", selected.asset.name)
+        assertEquals("foss", selected.asset.variant)
+        assertEquals(203_009_999L, selected.asset.versionCode)
+        assertEquals("ab".repeat(32), selected.asset.sha256)
         assertTrue(fetcher.requested.isEmpty())
+        // The release body becomes the changelog fallback.
+        assertEquals(1, selected.changelog.size)
+        assertEquals("Release body", selected.changelog[0].items.single())
+    }
+
+    @Test
+    fun manualAssetNamesAndShalyTagsAreUnderstoodByTheFallback() {
+        val manual = release(
+            2, "2.3.0", 203_009_999, withManifest = false,
+            apks = listOf(Apk("hdemirbassmusicv2.3.0arm64fossgit.apk")),
+        )
+        val selected = select(manual)!!
+        assertEquals("hdemirbassmusicv2.3.0arm64fossgit.apk", selected.asset.name)
+        assertEquals(listOf("arm64-v8a"), selected.asset.abis)
+
+        val shaly = release(
+            3, "2.2.0", 202_009_999, withManifest = false, tag = "v2.2.0-Shaly",
+            apks = listOf(Apk("arm64hdemirbassmusicv2.2.0shalyfoss.apk")),
+        )
+        val shalySelected = select(shaly, target = target.copy(installedVersionCode = 0))!!
+        assertEquals("2.2.0-Shaly", shalySelected.version)
+        assertEquals(202_009_999L, shalySelected.asset.versionCode)
+    }
+
+    @Test
+    fun manualReleaseNotNewerOrWithoutVariantIsSkipped() {
+        // Same versionCode as installed (2.0.5): not an update.
+        assertNull(select(release(1, "2.0.5", 200_059_999, withManifest = false)))
+        // No foss/gms marker in the file name: variant cannot be established safely.
+        assertNull(select(release(1, "2.3.0", 203_009_999, withManifest = false,
+            apks = listOf(Apk("hdemirbassmusic-arm64.apk")))))
+        // Nightly tags need updater.json (their run number is in the manifest), never the fallback.
+        val nightly = release(1, "2.3.0", 203_009_999, withManifest = false, tag = "v2.3.0-nightly", prerelease = true)
+        assertNull(select(nightly, includePrerelease = true))
+    }
+
+    @Test
+    fun fallbackToleratesNullableReleaseFields() {
+        val apk = Apk("hdemirbassmusic-universal-foss.apk")
+        val json = JSONArray().put(JSONObject().apply {
+            put("id", 9)
+            put("tag_name", "v2.3.0")
+            put("draft", false)
+            put("prerelease", false)
+            put("published_at", JSONObject.NULL)
+            put("name", JSONObject.NULL)
+            put("body", JSONObject.NULL)
+            put("html_url", JSONObject.NULL)
+            put("assets", JSONArray().put(JSONObject().apply {
+                put("name", apk.name)
+                put("size", apk.size)
+                put("browser_download_url", "$download/v2.3.0/${apk.name}")
+                put("digest", "sha256:${apk.sha256}")
+            }))
+        }).toString()
+        val selected = GitHubReleaseSource.selectRelease(json, false, target, Fetcher(emptyMap()))!!
+        assertEquals("", selected.publishedAt)
+        assertEquals("", selected.description)
+        assertEquals("", selected.releaseUrl)
+        assertTrue(selected.changelog.isEmpty())
     }
 
     @Test

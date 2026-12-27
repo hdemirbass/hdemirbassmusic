@@ -72,4 +72,9 @@
     <string name="support_development">Geliştirmeyi Destekle</string>
     <string name="beta_updates">Beta Güncellemeleri</string>
     <string name="beta_updates_subtitle">Beta güncellemeleri almak istiyorsanız bunu etkinleştirin (örn. b5.0.1)</string>
+    <string name="updater_up_to_date">Güncelsiniz (%1$s)</string>
+    <string name="updater_never_checked">Daha yeni bir sürüm olup olmadığını görmek için Güncelleme kontrol et düğmesine dokunun.</string>
+    <string name="updater_error_with_http">%1$s (HTTP %2$d)</string>
+    <string name="updater_not_found">GitHub\'da güncelleme bilgisi bulunamadı.</string>
+    <string name="open_link_failed">Bu bağlantıyı açabilecek bir uygulama yok.</string>
 </resources>

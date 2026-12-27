@@ -2,9 +2,15 @@
 
 package com.hdemirbassmusic.music.core.updater
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -13,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -33,12 +40,14 @@ import com.hdemirbassmusic.music.ui.component.SymbolIcon
 import com.hdemirbassmusic.music.ui.component.sf
 import com.hdemirbassmusic.music.ui.component.shapes.ContinuousRoundedRectangle
 import com.hdemirbassmusic.music.ui.ios.compat.AppTheme
+import com.hdemirbassmusic.music.ui.ios.compat.CircularProgressIndicator
 import com.hdemirbassmusic.music.ui.ios.compat.Text
 import com.hdemirbassmusic.music.ui.utils.MenuItemChrome
 import com.hdemirbassmusic.music.ui.utils.additiveChrome
 import com.hdemirbassmusic.music.viewmodels.UpdateViewModel
 import zone.ien.hig.CupertinoButton
 import zone.ien.hig.CupertinoButtonDefaults
+import java.util.Locale
 
 @Composable
 fun UpdateScreen(navController: NavHostController, viewModel: UpdateViewModel = koinViewModel()) {
@@ -62,8 +71,18 @@ fun UpdateScreen(navController: NavHostController, viewModel: UpdateViewModel = 
                 Column(Modifier.widthIn(max = 680.dp).fillMaxWidth().align(Alignment.TopCenter).verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
                     if (release != null) { UpdateSummary(release); UpdateChangelog(release); ReleaseLink(release) }
                     else {
-                        SymbolIcon(symbol = sf("arrow.down.circle"), contentDescription = null, size = 48.dp)
-                        Text(stringResource(if (!state.enabled) R.string.updater_channel_disabled else if (state.phase == UpdatePhase.CHECKING) R.string.checking_for_updates else if (state.error != null) R.string.cant_check_updates else R.string.on_latest_version), style = AppTheme.typography.headlineSmall)
+                        if (state.phase == UpdatePhase.CHECKING) {
+                            CircularProgressIndicator(modifier = Modifier.size(40.dp), color = AppTheme.colorScheme.primary)
+                        } else {
+                            SymbolIcon(symbol = sf("arrow.down.circle"), contentDescription = null, size = 48.dp)
+                        }
+                        Text(stringResource(when {
+                            !state.enabled -> R.string.updater_channel_disabled
+                            state.phase == UpdatePhase.CHECKING -> R.string.checking_for_updates
+                            state.error != null -> R.string.cant_check_updates
+                            state.lastCheckedAtMillis != null -> R.string.updater_up_to_date
+                            else -> R.string.updater_never_checked
+                        }, if (state.lastCheckedAtMillis != null) "v${BuildConfig.VERSION_NAME}" else ""), style = AppTheme.typography.headlineSmall)
                         Text(stringResource(R.string.current_version_v, BuildConfig.VERSION_NAME), color = AppTheme.colorScheme.onSurfaceVariant)
                     }
                 }
@@ -74,9 +93,41 @@ fun UpdateScreen(navController: NavHostController, viewModel: UpdateViewModel = 
             if (state.release != null) {
                 UpdateActions(state, onDownload = viewModel::download, onCancel = viewModel::cancel)
                 Text(stringResource(R.string.updater_install_notice), style = AppTheme.typography.bodySmall, color = AppTheme.colorScheme.onSurfaceVariant)
-            } else CupertinoButton(onClick = { viewModel.check(manual = true) }, enabled = state.enabled && state.phase != UpdatePhase.CHECKING, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.check_for_update))
+            } else {
+                CheckForUpdateButton(state) { viewModel.check(manual = true) }
+                if (!state.enabled) {
+                    Text(stringResource(R.string.updater_channel_disabled), style = AppTheme.typography.bodySmall, color = AppTheme.colorScheme.onSurfaceVariant)
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun CheckForUpdateButton(state: UpdateUiState, onCheck: () -> Unit) {
+    val checking = state.phase == UpdatePhase.CHECKING
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    // Subtle press shrink (never to zero); the scale is read in the draw phase via graphicsLayer.
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed && !checking) 0.97f else 1f,
+        animationSpec = spring(dampingRatio = 0.9f, stiffness = 500f),
+        label = "checkForUpdatePress",
+    )
+    CupertinoButton(
+        onClick = onCheck,
+        enabled = state.enabled && !checking,
+        interactionSource = interactionSource,
+        modifier = Modifier.fillMaxWidth().graphicsLayer {
+            scaleX = pressScale
+            scaleY = pressScale
+        },
+    ) {
+        if (checking) {
+            CircularProgressIndicator(modifier = Modifier.size(18.dp), color = AppTheme.colorScheme.onPrimary)
+            Text(stringResource(R.string.checking_for_updates))
+        } else {
+            Text(stringResource(if (state.error != null) R.string.retry_button else R.string.check_for_update))
         }
     }
 }
@@ -97,7 +148,7 @@ internal fun UpdateSummary(release: UpdateRelease, compact: Boolean = false) {
         style = if (compact) AppTheme.typography.titleLarge else AppTheme.typography.headlineSmall,
         modifier = Modifier.semantics { heading() }.additiveChrome(compact && dark, strength = MenuItemChrome))
     Spacer(Modifier.height(8.dp))
-    Text(stringResource(R.string.updater_release_details, release.publishedAt.take(10), "%.1f".format(release.asset.size / 1048576.0)),
+    Text(stringResource(R.string.updater_release_details, release.publishedAt.take(10), String.format(Locale.ROOT, "%.1f", release.asset.size / 1048576.0)),
         style = AppTheme.typography.bodySmall, color = AppTheme.colorScheme.onSurfaceVariant)
     if (release.description.isNotBlank()) {
         Spacer(Modifier.height(12.dp))
@@ -118,7 +169,13 @@ private fun UpdateChangelog(release: UpdateRelease) {
 internal fun ReleaseLink(release: UpdateRelease) {
     val context = LocalContext.current
     if (release.releaseUrl.isNotBlank()) {
-        CupertinoButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release.releaseUrl))) },
+        CupertinoButton(onClick = {
+            try {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release.releaseUrl)))
+            } catch (_: ActivityNotFoundException) {
+                Toast.makeText(context, R.string.open_link_failed, Toast.LENGTH_SHORT).show()
+            }
+        },
             colors = CupertinoButtonDefaults.plainButtonColors()) {
             Text(stringResource(R.string.updater_view_release))
         }
@@ -127,7 +184,13 @@ internal fun ReleaseLink(release: UpdateRelease) {
 
 @Composable
 internal fun UpdateStatus(state: UpdateUiState) {
-    state.error?.let { Text(stringResource(it.messageResource()), color = AppTheme.colorScheme.error, style = AppTheme.typography.bodyMedium) }
+    state.error?.let { failure ->
+        val message = stringResource(failure.messageResource())
+        Text(
+            if (state.errorHttpCode != null) stringResource(R.string.updater_error_with_http, message, state.errorHttpCode) else message,
+            color = AppTheme.colorScheme.error, style = AppTheme.typography.bodyMedium,
+        )
+    }
     val label = when (state.phase) {
         UpdatePhase.QUEUED -> stringResource(R.string.updater_waiting)
         UpdatePhase.DOWNLOADING -> state.progress?.let { stringResource(R.string.downloading_percent, (it * 100).toInt()) } ?: stringResource(R.string.downloading_update)
@@ -166,6 +229,7 @@ internal fun UpdateActions(state: UpdateUiState, onDownload: () -> Unit, onCance
 
 private fun UpdateFailure.messageResource(): Int = when (this) {
     UpdateFailure.NETWORK -> R.string.check_internet_connection
+    UpdateFailure.NOT_FOUND -> R.string.updater_not_found
     UpdateFailure.RATE_LIMIT -> R.string.updater_rate_limit
     UpdateFailure.STORAGE -> R.string.updater_storage
     UpdateFailure.VERIFICATION -> R.string.updater_verification_failed

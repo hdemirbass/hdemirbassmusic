@@ -2,8 +2,10 @@ package com.hdemirbassmusic.music.core.commitscreen
 
 import com.hdemirbassmusic.music.ui.component.sf
 import com.hdemirbassmusic.music.ui.component.SymbolIcon
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import timber.log.Timber
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.foundation.background
@@ -34,6 +36,7 @@ import com.hdemirbassmusic.music.ui.ios.compat.HorizontalDivider
 import com.hdemirbassmusic.music.ui.ios.compat.Icon
 import com.hdemirbassmusic.music.ui.ios.compat.IconButton
 import com.hdemirbassmusic.music.ui.ios.compat.AppTheme
+import com.hdemirbassmusic.music.ui.ios.compat.Button
 import com.hdemirbassmusic.music.ui.ios.compat.Scaffold
 import com.hdemirbassmusic.music.ui.ios.compat.Surface
 import com.hdemirbassmusic.music.ui.ios.compat.Text
@@ -65,10 +68,13 @@ import androidx.navigation.NavController
 import coil3.compose.AsyncImage
 import com.hdemirbassmusic.music.LocalPlayerAwareWindowInsets
 import com.hdemirbassmusic.music.R
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
 import java.net.URL
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
@@ -94,6 +100,7 @@ fun CommitScreen(
     var commits by remember { mutableStateOf<List<CommitData>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
     var hasError by remember { mutableStateOf(false) }
+    var errorDetail by remember { mutableStateOf<String?>(null) }
     val coroutineScope = rememberCoroutineScope()
 
     val pullToRefreshState = rememberPullToRefreshState()
@@ -106,38 +113,47 @@ fun CommitScreen(
     fun fetchCommits() {
         isLoading = true
         hasError = false
+        errorDetail = null
         coroutineScope.launch(Dispatchers.IO) {
             try {
-                val url = URL("https://api.github.com/repos/hdemirbass/hdemirbassmusic/commits?branch=main&per_page=50")
-                val json = url.openStream().bufferedReader().use { it.readText() }
+                // The repository's default branch is master (see ls-remote HEAD).
+                val connection = URL("https://api.github.com/repos/hdemirbass/hdemirbassmusic/commits?branch=master&per_page=50")
+                    .openConnection() as HttpURLConnection
+                connection.connectTimeout = 15_000
+                connection.readTimeout = 15_000
+                connection.setRequestProperty("User-Agent", "hdemirbassmusic-Commits-App")
+                connection.setRequestProperty("Accept", "application/vnd.github+json")
+                val json = try {
+                    if (connection.responseCode != 200) throw HttpStatusException(connection.responseCode)
+                    connection.inputStream.bufferedReader().use { it.readText() }
+                } finally {
+                    connection.disconnect()
+                }
                 val array = JSONArray(json)
                 val outputFormatter = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.getDefault())
 
                 val list = mutableListOf<CommitData>()
                 for (i in 0 until array.length()) {
-                    val obj = array.getJSONObject(i)
-                    val sha = obj.getString("sha")
-                    val htmlUrl = obj.getString("html_url")
-
-                    val commitObj = obj.getJSONObject("commit")
-                    val fullMessage = commitObj.getString("message")
+                    // One malformed entry is skipped instead of failing the whole list.
+                    val obj = array.optJSONObject(i) ?: continue
+                    val sha = obj.optStringOrNull("sha") ?: continue
+                    val htmlUrl = obj.optStringOrNull("html_url") ?: continue
+                    val commitObj = obj.optJSONObject("commit") ?: continue
+                    val fullMessage = commitObj.optStringOrNull("message") ?: continue
                     // Take only the first line (subject) of the commit message
                     val message = fullMessage.lines().firstOrNull { it.isNotBlank() } ?: fullMessage
 
-                    val authorObj = commitObj.getJSONObject("author")
-                    val authorName = authorObj.optString("name", "Unknown")
-                    val rawDate = authorObj.optString("date", "")
+                    val authorObj = commitObj.optJSONObject("author")
+                    val authorName = authorObj?.optStringOrNull("name") ?: "Unknown"
+                    val rawDate = authorObj?.optStringOrNull("date") ?: ""
                     val formattedDate = try {
                         ZonedDateTime.parse(rawDate).format(outputFormatter)
-                    } catch (e: Exception) { rawDate }
+                    } catch (_: Exception) { rawDate }
 
-                    // GitHub user info (may be null for non-GitHub accounts)
-                    val authorLogin = if (!obj.isNull("author")) {
-                        obj.getJSONObject("author").optString("login", null)
-                    } else null
-                    val authorAvatarUrl = if (!obj.isNull("author")) {
-                        obj.getJSONObject("author").optString("avatar_url", null)
-                    } else null
+                    // GitHub user info (null for non-GitHub accounts / deleted users)
+                    val githubAuthor = obj.optJSONObject("author")
+                    val authorLogin = githubAuthor?.optStringOrNull("login")
+                    val authorAvatarUrl = githubAuthor?.optStringOrNull("avatar_url")
 
                     list.add(CommitData(sha, message, authorName, authorAvatarUrl, authorLogin, formattedDate, htmlUrl))
                 }
@@ -147,10 +163,23 @@ fun CommitScreen(
                     isLoading = false
                     hasError = false
                 }
-            } catch (e: Exception) {
-                Timber.tag("CommitScreen").e("Error fetching commits: ${e.message}")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: HttpStatusException) {
+                Timber.tag("CommitScreen").e("HTTP ${failure.code} fetching commits")
                 withContext(Dispatchers.Main) {
                     hasError = true
+                    errorDetail = context.getString(R.string.changelog_http_error, failure.code, "commits")
+                    isLoading = false
+                }
+            } catch (failure: Exception) {
+                Timber.tag("CommitScreen").e("Error fetching commits: ${failure.message}")
+                withContext(Dispatchers.Main) {
+                    hasError = true
+                    errorDetail = context.getString(
+                        R.string.changelog_network_error,
+                        failure.message?.takeIf { it.isNotBlank() } ?: failure.javaClass.simpleName,
+                    )
                     isLoading = false
                 }
             }
@@ -204,6 +233,19 @@ fun CommitScreen(
                                 text = stringResource(R.string.error_loading_commits),
                                 color = AppTheme.colorScheme.error
                             )
+                            errorDetail?.let { detail ->
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    text = detail,
+                                    style = AppTheme.typography.bodyMedium,
+                                    color = AppTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 24.dp)
+                                )
+                            }
+                            Spacer(Modifier.height(16.dp))
+                            Button(onClick = { fetchCommits() }) {
+                                Text(stringResource(R.string.retry_button))
+                            }
                         }
                     }
                 }
@@ -218,11 +260,15 @@ fun CommitScreen(
                             CommitItem(
                                 commit = commit,
                                 onClick = {
-                                    ContextCompat.startActivity(
-                                        context,
-                                        Intent(Intent.ACTION_VIEW, Uri.parse(commit.htmlUrl)),
-                                        null
-                                    )
+                                    try {
+                                        ContextCompat.startActivity(
+                                            context,
+                                            Intent(Intent.ACTION_VIEW, Uri.parse(commit.htmlUrl)),
+                                            null
+                                        )
+                                    } catch (_: ActivityNotFoundException) {
+                                        Toast.makeText(context, R.string.open_link_failed, Toast.LENGTH_SHORT).show()
+                                    }
                                 }
                             )
                             if (index < commits.lastIndex) {
@@ -252,3 +298,8 @@ fun CommitScreen(
     }
 }
 
+internal class HttpStatusException(val code: Int) : Exception("HTTP $code")
+
+/** Null-safe string field: missing, JSON null and blank all become null. */
+internal fun JSONObject.optStringOrNull(key: String): String? =
+    if (isNull(key)) null else optString(key, "").takeIf { it.isNotBlank() && it != "null" }
