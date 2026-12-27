@@ -132,7 +132,10 @@ class RoomPlaylistRepository(
     override suspend fun updatePlaylistThumbnail(playlistId: String, thumbnailUrl: String): Boolean =
         withContext(Dispatchers.IO) {
             val playlist = database.playlist(playlistId).firstOrNull() ?: return@withContext false
-            database.query { update(playlist.playlist.copy(thumbnailUrl = thumbnailUrl)) }
+            // A suspend transaction, not query { }: query only *schedules* the write on the query
+            // executor, so `true` could be returned while the row -- and the Flow the playlist
+            // screen renders -- still held the previous cover.
+            database.withTransaction { update(playlist.playlist.copy(thumbnailUrl = thumbnailUrl)) }
             true
         }
 
