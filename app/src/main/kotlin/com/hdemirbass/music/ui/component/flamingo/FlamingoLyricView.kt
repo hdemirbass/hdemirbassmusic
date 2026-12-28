@@ -1,6 +1,8 @@
 /** Adapted from Flamingo by Yos-X, GPL-3.0. See NOTICE. */
 package com.hdemirbassmusic.music.ui.component.flamingo
 
+import com.hdemirbassmusic.music.ui.component.RomanizationShadow
+import com.hdemirbassmusic.music.ui.component.romanizationInk
 import android.os.Build
 import androidx.compose.ui.text.font.FontFamily
 import com.hdemirbassmusic.music.ui.component.LyricsEndNote
@@ -129,6 +131,8 @@ fun YosLyricView(
     lrcEntriesLambda: () -> List<List<Pair<Float, String>>>,
     lineEndTimesLambda: () -> List<Float> = { emptyList() },
     lineTransliterationsLambda: () -> List<String?> = { emptyList() },
+    romanizationOpacity: Float = 0.9f,
+    romanizationBrightness: Float = 1f,
     lineSubtitlesLambda: () -> List<String?> = { emptyList() },
     isTtmlLyricsLambda: () -> Boolean = { false },
     liveTimeLambda: () -> Int,
@@ -372,26 +376,13 @@ fun YosLyricView(
                     }
 
                     key(lines) {
-                        val translation = remember(
-                            index,
-                            lines,
-                            isTtmlLyrics,
-                            translationLambda(),
-                            lineTransliterations,
-                            lineSubtitles
-                        ) {
-                            if (isTtmlLyrics) {
-                                val secondaryText = if (translationLambda()) {
-                                    lineSubtitles.getOrNull(index)
-                                } else {
-                                    lineTransliterations.getOrNull(index)
-                                }
-                                secondaryText?.ifBlank { null }
-                            } else {
-                                val str = lines.last().second
-                                str.ifBlank { null }
-                            }
-                        }
+                        val translated = if (translationLambda()) {
+                            lineSubtitles.getOrNull(index)?.takeUnless { it.isBlank() }
+                                ?: lines.last().second.takeUnless { it.isBlank() }
+                        } else null
+                        val transliteration = lineTransliterations.getOrNull(index)?.takeUnless { it.isBlank() }
+                        val translation = translated ?: transliteration
+                        val isRomanization = translated == null && transliteration != null
 
                         val blur = remember(index) {
                             derivedStateOf {
@@ -456,12 +447,15 @@ fun YosLyricView(
                                 },
                                 mainLyric = lines.dropLast(1),
                                 translation,
-                                if (isTtmlLyrics) translation != null else translationLambda(),
+                                translation != null,
 
                                 subTextSize = uiConfig.subTextSize,
                                 blur = { blur.value },
                                 mainTextBasicColor,
                                 subTextBasicColor,
+                                isRomanization = isRomanization,
+                                romanizationOpacity = romanizationOpacity,
+                                romanizationBrightness = romanizationBrightness,
                                 otherSide = otherSide,
                                 liveTimeLambda = liveTimeLambda,
                                 glow = glow,
@@ -645,6 +639,9 @@ fun LazyItemScope.LyricItem(
 
     mainTextBasicColor: Color,
     subTextBasicColor: Color,
+    isRomanization: Boolean,
+    romanizationOpacity: Float,
+    romanizationBrightness: Float,
     measurer: TextMeasurer,
     isLyricEmpty: () -> Boolean,
     nextTime: () -> Float,
@@ -879,14 +876,12 @@ fun LazyItemScope.LyricItem(
                                         }
                                     }
 
-                                    val showHighLight = remember(mainLyric, translation) {
+                                    val showHighLight = remember(mainLyric) {
                                         derivedStateOf {
                                             if (isNotOneByOne.value) {
                                                 true
                                             } else {
-                                                val highlightIndex = (mainLyric.size - if (translation != null && mainLyric.size >= 3) 3 else 1)
-                                                    .coerceIn(0, mainLyric.lastIndex)
-                                                liveTime.intValue >= mainLyric[highlightIndex].first
+                                                liveTime.intValue >= mainLyric.last().first
                                             }
                                         }
                                     }
@@ -1024,7 +1019,9 @@ fun LazyItemScope.LyricItem(
                                     AnimatedVisibility(showTranslation && translation != null) {
                                         translation?.let {
                                             val translationAlpha = animateFloatAsState(
-                                                targetValue = if (isCurrentLambda()) 0.5f else 0.14f,
+                                                targetValue = if (isRomanization) {
+                                                    if (isCurrentLambda() || isTopLambda()) 1f else 0.65f
+                                                } else if (isCurrentLambda()) 0.5f else 0.14f,
                                                 animationSpec = if (isCurrentLambda()) alphaTweenSpecWithDelay else alphaTweenSpecWithoutDelay
                                             )
 
@@ -1043,12 +1040,13 @@ fun LazyItemScope.LyricItem(
                                             Text(
                                                 text = it,
                                                 fontSize = subTextSize.sp,
-                                                color = subTextBasicColor,
+                                                color = if (isRomanization) romanizationInk(Color.White, romanizationBrightness) else subTextBasicColor,
+                                                style = if (isRomanization) TextStyle(shadow = RomanizationShadow) else TextStyle.Default,
                                                 fontWeight = FontWeight.Normal,
                                                 modifier = Modifier
                                                     .graphicsLayer {
                                                         this.alpha =
-                                                            translationAlpha.value
+                                                            translationAlpha.value * if (isRomanization) romanizationOpacity else 1f
                                                         compositingStrategy =
                                                             CompositingStrategy.ModulateAlpha
                                                     }

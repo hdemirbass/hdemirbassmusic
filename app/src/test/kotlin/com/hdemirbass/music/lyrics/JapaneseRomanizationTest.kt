@@ -16,6 +16,49 @@ import java.util.Locale
  */
 class JapaneseRomanizationTest {
     @Test
+    fun romanizesCompleteTimedLinesInsteadOfSyllables() = runBlocking {
+        val lyrics = """
+            [00:01.00]ま た 始 め よ う
+            <ま:1.0:1.1|た:1.1:1.2>
+            [00:02.00]繰 り 返 す 時 を 刻 む 悲 劇 を 抱 い て
+            <繰:2.0:2.1|り:2.1:2.2>
+        """.trimIndent()
+        val lines = LyricsUtils.parseLyrics(lyrics)
+        assertEquals(2, lines.size)
+        assertTrue(lines.all { !it.words.isNullOrEmpty() })
+        assertEquals("mata hajimeyou", LyricsUtils.romanizeJapanese(LyricsUtils.japaneseLineText(lines[0])))
+        assertEquals("kurikaesu toki o kizamu higeki o daite", LyricsUtils.romanizeJapanese(LyricsUtils.japaneseLineText(lines[1])))
+    }
+
+    @Test
+    fun romanizesPlainAndLineSyncedKana() = runBlocking {
+        val lineSynced = LyricsUtils.parseLyrics("[00:05.00]どこもいかないで ねえ").single()
+        assertEquals("doko mo ikanaide nee", LyricsUtils.romanizeJapanese(LyricsUtils.japaneseLineText(lineSynced)))
+        assertEquals("tawainai koto", LyricsUtils.romanizeJapanese("たわいないこと"))
+    }
+
+    @Test
+    fun kanaFallbackDoesNotRequireADictionary() {
+        assertEquals("tawainaikoto", LyricsUtils.romanizeKanaFallback("たわいないこと"))
+        assertEquals("dokomoikanaide nee", LyricsUtils.romanizeKanaFallback("どこもいかないで ねえ"))
+        assertEquals("konnichiha", LyricsUtils.romanizeKanaFallback("コンニチハ"))
+        assertNull(LyricsUtils.romanizeKanaFallback("東京"))
+    }
+
+    @Test
+    fun romanizationAppearanceDefaultsAndClamps() {
+        assertEquals(90f, DEFAULT_ROMANIZATION_OPACITY, 0f)
+        assertEquals(100f, DEFAULT_ROMANIZATION_BRIGHTNESS, 0f)
+        for (default in listOf(DEFAULT_ROMANIZATION_OPACITY, DEFAULT_ROMANIZATION_BRIGHTNESS)) {
+            assertEquals(default, romanizationPercent(Float.NaN, default), 0f)
+            assertEquals(default, romanizationPercent(Float.POSITIVE_INFINITY, default), 0f)
+            assertEquals(0f, romanizationPercent(-1f, default), 0f)
+            assertEquals(100f, romanizationPercent(110f, default), 0f)
+            assertEquals(40f, romanizationPercent(40f, default), 0f)
+        }
+    }
+
+    @Test
     fun romanizesKatakanaOnlyLine() {
         assertEquals("aishiteru", LyricsUtils.katakanaToRomaji("アイシテル"))
     }

@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.BasicText
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -67,6 +68,8 @@ fun StarCrawlLyrics(
     positionMs: () -> Long,
     isSynced: Boolean,
     autoScrollEnabled: Boolean,
+    romanizationOpacity: Float = 0.9f,
+    romanizationBrightness: Float = 1f,
     onSeek: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -165,6 +168,21 @@ fun StarCrawlLyrics(
                         .padding(horizontal = 36.dp, vertical = 10.dp)
                         .then(if (isActive) Modifier.litWords(words, { layout }, { frameMs.longValue }) else Modifier),
                 )
+                val romanized by line.romanizedTextFlow.collectAsStateWithLifecycle()
+                romanized?.let { subtitle ->
+                    BasicText(
+                        text = subtitle,
+                        style = TextStyle(
+                            fontFamily = fontFamily,
+                            fontSize = (fontSize * 0.6f).sp,
+                            color = romanizationInk(CrawlInk, romanizationBrightness),
+                            shadow = RomanizationShadow,
+                            textAlign = TextAlign.Center,
+                        ),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 36.dp)
+                            .graphicsLayer { this.alpha = alpha * romanizationOpacity },
+                    )
+                }
             }
         }
     }

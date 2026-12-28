@@ -234,6 +234,8 @@ fun getAllSearchableSettings(): List<SearchableSetting> {
         SearchableSetting(stringResource(R.string.ambient_canvas_gradient_spread), null, "Appearance", "settings/ambient"),
         SearchableSetting(stringResource(R.string.ambient_canvas_far_veil), null, "Appearance", "settings/ambient"),
         SearchableSetting(stringResource(R.string.ambient_canvas_edge_feather), null, "Appearance", "settings/ambient"),
+        SearchableSetting(stringResource(R.string.romanization_opacity), null, "Lyrics", "settings/lyrics"),
+        SearchableSetting(stringResource(R.string.romanization_brightness), null, "Lyrics", "settings/lyrics"),
         SearchableSetting(stringResource(R.string.lyrics_text_size), null, "Appearance", "settings/ambient"),
         SearchableSetting(stringResource(R.string.player_thumbnail_shadow), null, "Appearance", "settings/appearance/playertheme"),
         SearchableSetting(stringResource(R.string.player_thumbnail_shadow_elevation), null, "Appearance", "settings/appearance/playertheme"),

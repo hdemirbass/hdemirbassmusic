@@ -509,7 +509,7 @@ fun NavGraphBuilder.navigationBuilder(
     }
 
     sharedComposable("settings/ambient") {
-        AmbientModeSettings(navController, scrollBehavior)
+        AmbientModeSettings(navController)
     }
 
     sharedComposable("settings/appearance/playertheme") {
