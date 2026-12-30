@@ -614,11 +614,8 @@ internal fun LazyListScope.chipFeedContent(deps: HomeSectionDeps, homePage: Home
 private enum class RemoteShelfStyle { Hero, Spotlight, Compact, List, Video }
 
 /** Listen again always reads as cards, whichever path YouTube sends it through. */
-private fun HomePage.Section.isListenAgain(deps: HomeSectionDeps): Boolean {
-    val name = title.trim()
-    return name.equals("Listen again", ignoreCase = true) ||
-        name.equals(deps.context.getString(R.string.keep_listening).trim(), ignoreCase = true)
-}
+private fun HomePage.Section.isListenAgain(deps: HomeSectionDeps): Boolean =
+    isListenAgainSectionTitle(title, deps.context.getString(R.string.keep_listening))
 
 private fun LazyListScope.remoteHomePageSection(
     deps: HomeSectionDeps,

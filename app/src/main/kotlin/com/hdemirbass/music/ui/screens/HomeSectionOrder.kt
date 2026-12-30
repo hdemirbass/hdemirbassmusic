@@ -7,19 +7,96 @@ package com.hdemirbassmusic.music.ui.screens
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import java.util.Locale
 import kotlin.random.Random
 
-private val DEFAULT_HOME_SECTION_ORDER = mapOf(
-    HomeSection.Hero to 110,
-    HomeSection.ListenAgain to 100,
-    HomeSection.QuickPicks to 90,
-    HomeSection.SpeedDial to 80,
-    HomeSection.FromTheCommunity to 70,
-    HomeSection.DailyDiscover to 60,
-    HomeSection.AccountPlaylists to 50,
-    HomeSection.ForgottenFavorites to 40,
-    HomeSection.MoodAndGenres to 10,
+/**
+ * The fixed sections the user can arrange, in the order Home shows them by default.
+ *
+ * These stable ids are the contract between the Arrange screen, the saved
+ * preferences, and [buildHomeSections] — they never depend on the device or
+ * YouTube Music language, so a saved arrangement survives locale changes.
+ * `HomeSection.baseWeight` must sort in this same order.
+ */
+internal val ArrangeableHomeSectionIds = listOf(
+    "hero",
+    "keep_listening",
+    "quick_picks",
+    "speed_dial",
+    "from_the_community",
+    "daily_discover",
+    "account_playlists",
+    "forgotten_favorites",
+    "mood_and_genres",
 )
+
+/**
+ * Parses a newline-separated section-id preference: trims, drops blanks and
+ * duplicates (keeping first occurrence), and lowercases with [Locale.ROOT] so
+ * Turkish locale casing (İ/I) can never corrupt a canonical id.
+ */
+internal fun parseHomeSectionIds(raw: String): List<String> =
+    raw.lineSequence()
+        .map { it.trim().lowercase(Locale.ROOT) }
+        .filter(String::isNotEmpty)
+        .distinct()
+        .toList()
+
+/** Encodes section ids for a newline-separated preference value. */
+internal fun encodeHomeSectionIds(ids: Collection<String>): String =
+    ids.joinToString("\n") { it.trim().lowercase(Locale.ROOT) }
+
+/** The hidden set that results from showing or hiding one section. */
+internal fun toggledHiddenSectionIds(
+    hidden: Set<String>,
+    sectionId: String,
+    show: Boolean,
+): Set<String> = if (show) hidden - sectionId else hidden + sectionId
+
+/**
+ * Computes the next hidden-ids preference from the latest stored value.
+ * Call inside a DataStore `edit` transform so rapid toggles serialize against
+ * the persisted state instead of overwriting each other from a stale snapshot.
+ */
+internal fun nextHiddenHomeSectionIds(
+    storedHiddenIds: String,
+    sectionId: String,
+    show: Boolean,
+): String = encodeHomeSectionIds(
+    toggledHiddenSectionIds(parseHomeSectionIds(storedHiddenIds).toSet(), sectionId, show),
+)
+
+/**
+ * Merges a saved arrangement with the defaults: saved ids first (unknown ids
+ * dropped, duplicates removed), then every arrangeable section the saved
+ * arrangement does not mention, in default order.
+ */
+internal fun mergeHomeSectionOrder(savedOrder: String, defaultIds: List<String>): List<String> {
+    val saved = parseHomeSectionIds(savedOrder)
+    return saved.filter { it in defaultIds } + defaultIds.filterNot { it in saved }
+}
+
+/** Default placement weight: the single source used by every ordering branch. */
+private fun defaultSectionWeight(section: HomeSection): Int = when (section) {
+    is HomeSection.SimilarRecommendation -> 30 - section.index
+    is HomeSection.HomePageSection -> 20 - section.index
+    else -> section.baseWeight
+}
+
+/**
+ * Whether an API section title denotes the ListenAgain section. YouTube Music
+ * localizes the title, so match the known variants — the app's localized
+ * "keep listening" label plus the English titles — with [Locale.ROOT] casing,
+ * never the device default locale.
+ */
+internal fun isListenAgainSectionTitle(title: String, keepListeningLabel: String): Boolean {
+    val normalized = title.trim().lowercase(Locale.ROOT)
+    if (normalized.isEmpty()) return false
+    return normalized == "listen again" ||
+        normalized == "keep listening" ||
+        normalized == "dinlemeye devam edin" ||
+        normalized == keepListeningLabel.trim().lowercase(Locale.ROOT)
+}
 
 /** Builds Home's ordered section list: default weights, a saved custom order, or a seeded shuffle. */
 internal fun buildHomeSections(
@@ -40,10 +117,7 @@ internal fun buildHomeSections(
     val similarRecommendations = homeState.similarRecommendations
     val homePage = homeState.homePage
     val explorePage = homeState.explorePage
-    val hidden = hiddenSectionIds.lineSequence()
-        .map(String::trim)
-        .filter(String::isNotEmpty)
-        .toSet()
+    val hidden = parseHomeSectionIds(hiddenSectionIds).toSet()
     val list = mutableListOf<HomeSection>()
 
     if (heroCardEnabled && quickPicks?.isNotEmpty() == true) list.add(HomeSection.Hero)
@@ -74,17 +148,13 @@ internal fun buildHomeSections(
     // Apply hidden-section filtering once after building the available sections.
     list.retainAll { it.id !in hidden }
 
-    val customOrder = savedSectionOrder.lineSequence()
-        .map(String::trim)
-        .filter(String::isNotEmpty)
-        .toList()
+    val customOrder = parseHomeSectionIds(savedSectionOrder)
 
-    return if (randomizeHomeOrder) {
-        list.map { section -> section to randomizedSectionWeight(section, randomSeed) }
-            .sortedByDescending { it.second }
-            .map { it.first }
-    } else if (customOrder.isNotEmpty()) {
-        val customOrderRank = customOrder.distinct()
+    // A saved arrangement always wins. The randomize preference is the default
+    // for users who never arranged anything; letting it outrank a saved order
+    // made every drag in the Arrange screen silently do nothing on Home.
+    return if (customOrder.isNotEmpty()) {
+        val customOrderRank = customOrder
             .withIndex()
             .associate { (index, id) -> id to index }
 
@@ -92,17 +162,15 @@ internal fun buildHomeSections(
         list.sortedWith(
             compareBy(
                 { section -> customOrderRank[section.id] ?: Int.MAX_VALUE },
-                { section -> -section.baseWeight },
+                { section -> -defaultSectionWeight(section) },
             ),
         )
+    } else if (randomizeHomeOrder) {
+        list.map { section -> section to randomizedSectionWeight(section, randomSeed) }
+            .sortedByDescending { it.second }
+            .map { it.first }
     } else {
-        list.sortedByDescending { section ->
-            when (section) {
-                is HomeSection.SimilarRecommendation -> 30 - section.index
-                is HomeSection.HomePageSection -> 20 - section.index
-                else -> DEFAULT_HOME_SECTION_ORDER[section] ?: 0
-            }
-        }
+        list.sortedByDescending { section -> defaultSectionWeight(section) }
     }
 }
 

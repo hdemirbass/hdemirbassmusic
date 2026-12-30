@@ -744,6 +744,14 @@
     <string name="unpin_from_speed_dial">Hızlı aramadan kaldır</string>
     <string name="randomize_home_order">Ana Ekran Sırasını Karıştır</string>
     <string name="randomize_home_order_desc">Ana ekran bölümlerini ağırlıklı önceliklere sahip olarak rastgele sırala</string>
+    <string name="home_section_hero">Öne çıkan kart</string>
+    <string name="home_section_community">Topluluktan</string>
+    <string name="home_section_daily_discover">Günlük keşif</string>
+    <string name="home_section_account_playlists">Çalma listeleriniz</string>
+    <string name="home_section_forgotten_favorites">Unutulan favoriler</string>
+    <string name="home_feed_order">Ana ekran akışını düzenle (Beta)</string>
+    <string name="home_feed_order_desc">Bölümlerin görünme sırasını seçmek için sürükleyin. Önerilerinizle gelip giden bölümler, burada düzenlediklerinizi her zaman takip eder.</string>
+    <string name="home_feed_order_reset">Varsayılan sıraya sıfırla</string>
 
     <!-- Daily Discover -->
     <string name="daily_discover_sounds_like">%1$s gibi duyuluyor</string>
