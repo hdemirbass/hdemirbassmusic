@@ -90,3 +90,9 @@ internal object AppRoutePolicy {
         // that must stay crisp. It keeps no top blur of its own.
         route != "wrapped"
 }
+
+internal fun shouldShowDockedPlayerAccessory(
+    hasMedia: Boolean,
+    navigationVisible: Boolean,
+    searchKeyboardOccludesBar: Boolean,
+): Boolean = hasMedia && navigationVisible && !searchKeyboardOccludesBar
