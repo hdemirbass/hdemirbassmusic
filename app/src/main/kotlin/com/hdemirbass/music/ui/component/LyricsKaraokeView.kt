@@ -10,7 +10,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.combine
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.BlendMode
@@ -53,9 +56,13 @@ fun KaraokeLyrics(
     /** Blurs the lines either side of the active one. Off is cheaper and flatter. */
     useBlur: Boolean = true,
     wordGlowEnabled: Boolean = true,
+    romanizationOpacity: Float = 0.9f,
+    romanizationBrightness: Float = 1f,
     onLineClick: (startMs: Int) -> Unit = {},
 ) {
-    val synced = remember(lines) { lines.toSyncedLyrics() }
+    val subtitles by remember(lines) { combine(lines.map { it.romanizedTextFlow }) { it.toList() } }
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+    val synced = remember(lines, subtitles) { lines.toSyncedLyrics(subtitles) }
 
     val normalStyle = TextStyle(
         fontFamily = fontFamily,
@@ -84,6 +91,8 @@ fun KaraokeLyrics(
         ) else null,
     )
     val phoneticStyle = TextStyle(
+        color = romanizationInk(textColor, romanizationBrightness).copy(alpha = romanizationOpacity),
+        shadow = RomanizationShadow,
         fontFamily = fontFamily,
         fontSize = (fontSize * 0.5f).sp,
         lineHeight = (fontSize * 0.5f * lineSpacing).sp,
@@ -96,7 +105,7 @@ fun KaraokeLyrics(
         }
 
         // Reset scroll and per-line animation state when the lyrics change.
-        key(synced) {
+        key(lines) {
         KaraokeLyricsView(
             listState = listState,
             lyrics = synced,
@@ -109,8 +118,8 @@ fun KaraokeLyrics(
             phoneticTextStyle = phoneticStyle,
             blendMode = BlendMode.SrcOver,
             useBlurEffect = useBlur,
-            showTranslation = false,
-            showPhonetic = false,
+            showTranslation = subtitles.any { it != null },
+            showPhonetic = subtitles.any { it != null },
             offset = viewportOffset,
             keepAliveZone = 72.dp,
             modifier = Modifier.fillMaxSize(),
@@ -135,7 +144,9 @@ fun List<LyricsEntry>.hasKaraokeTimings(): Boolean =
  * main line as accompaniment, which is where they belong — a background vocal is sung
  * *over* the line above it, not after it.
  */
-internal fun List<LyricsEntry>.toSyncedLyrics(): SyncedLyrics {
+internal fun List<LyricsEntry>.toSyncedLyrics(romanizations: List<String?> = emptyList()): SyncedLyrics {
+    val subtitles = if (romanizations.isEmpty()) emptyMap() else
+        mapIndexed { index, entry -> entry to romanizations.getOrNull(index) }.toMap()
     val usable = filter { it.time >= 0L && (it.text.isNotBlank() || !it.words.isNullOrEmpty()) }
     if (usable.isEmpty()) return SyncedLyrics(emptyList())
 
@@ -148,7 +159,7 @@ internal fun List<LyricsEntry>.toSyncedLyrics(): SyncedLyrics {
             // Nothing above it to ride on — first in the file, or the provider left the
             // main line out. Shown on its own rather than silently dropped, which would
             // read as a gap over a record that is audibly still singing.
-            entry.toLine(entry.endMs(usable.getOrNull(index + 1)), emptyList())?.let { out += it }
+            entry.toLine(entry.endMs(usable.getOrNull(index + 1)), emptyList(), subtitles)?.let { out += it }
             index++
             continue
         }
@@ -162,7 +173,7 @@ internal fun List<LyricsEntry>.toSyncedLyrics(): SyncedLyrics {
             cursor++
         }
 
-        entry.toLine(entry.endMs(usable.getOrNull(cursor)), background)?.let { out += it }
+        entry.toLine(entry.endMs(usable.getOrNull(cursor)), background, subtitles)?.let { out += it }
         index = cursor
     }
 
@@ -185,6 +196,7 @@ private fun LyricsEntry.endMs(next: LyricsEntry?): Int {
 private fun LyricsEntry.toLine(
     endMs: Int,
     background: List<LyricsEntry>,
+    subtitles: Map<LyricsEntry, String?>,
 ): ISyncedLine? {
     val alignment = if (agent?.lowercase() == "v2") KaraokeAlignment.End else KaraokeAlignment.Start
     val syllables = wordsWithSpacing().takeIf { it.isNotEmpty() }?.toSyllables()
@@ -193,7 +205,7 @@ private fun LyricsEntry.toLine(
         // No word timings: a plain synced line still renders, it just does not light up
         // syllable by syllable.
         if (text.isBlank()) return null
-        return SyncedLine(content = text, translation = null, start = time.toInt(), end = endMs)
+        return SyncedLine(content = text, translation = subtitles[this], start = time.toInt(), end = endMs)
     }
 
     val start = syllables.first().start
@@ -211,7 +223,7 @@ private fun LyricsEntry.toLine(
             alignment = alignment,
             start = bgStart,
             end = bgEnd,
-            phonetic = null,
+            phonetic = subtitles[entry],
         )
     }.ifEmpty { null }
 
@@ -221,7 +233,7 @@ private fun LyricsEntry.toLine(
         alignment = alignment,
         start = start,
         end = end,
-        phonetic = null,
+        phonetic = subtitles[this],
         accompanimentLines = accompaniment,
     )
 }

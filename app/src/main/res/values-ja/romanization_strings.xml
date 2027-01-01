@@ -1,0 +1,7 @@
+<resources>
+    <string name="romanization_appearance">ローマ字表示の外観</string>
+    <string name="romanization_opacity">ローマ字の不透明度</string>
+    <string name="romanization_brightness">ローマ字の明るさ</string>
+    <string name="liquid_glass_blur_strength">ぼかしの強さ</string>
+    <string name="settings_percentage_value">%1$d%%</string>
+</resources>

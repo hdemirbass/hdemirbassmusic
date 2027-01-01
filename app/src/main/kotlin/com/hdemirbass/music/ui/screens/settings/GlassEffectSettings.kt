@@ -321,26 +321,7 @@ fun GlassEffectSettings(
                 .animateContentSize(),
         )
 
-        Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "Blur strength",
-                    style = AppTheme.typography.titleMedium,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    text = "${blurRadius.roundToInt()}%",
-                    style = AppTheme.typography.bodyMedium,
-                    color = AppTheme.colorScheme.secondary,
-                )
-            }
-            Slider(
-                value = blurRadius.coerceIn(0f, 100f),
-                onValueChange = onBlurRadiusChange,
-                valueRange = 0f..100f,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
+        GlassPercentageSlider(stringResource(R.string.liquid_glass_blur_strength), blurRadius, onBlurRadiusChange)
 
         Column(
             Modifier
@@ -1219,5 +1200,29 @@ private fun Modifier.bleedHorizontally(amount: Dp) = this.layout { measurable, c
     )
     layout(placeable.width - extra, placeable.height) {
         placeable.place(-bleedPx, 0)
+    }
+}
+
+@Composable
+internal fun GlassPercentageSlider(title: String, value: Float, onValueChange: (Float) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = title,
+                style = AppTheme.typography.titleMedium,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = stringResource(R.string.settings_percentage_value, value.roundToInt()),
+                style = AppTheme.typography.bodyMedium,
+                color = AppTheme.colorScheme.secondary,
+            )
+        }
+        Slider(
+            value = value.coerceIn(0f, 100f),
+            onValueChange = onValueChange,
+            valueRange = 0f..100f,
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }

@@ -5,6 +5,11 @@
 
 package com.hdemirbassmusic.music.ui.screens.settings
 
+import com.hdemirbassmusic.music.constants.LyricsRomanizationOpacityKey
+import com.hdemirbassmusic.music.constants.LyricsRomanizationBrightnessKey
+import com.hdemirbassmusic.music.lyrics.DEFAULT_ROMANIZATION_OPACITY
+import com.hdemirbassmusic.music.lyrics.DEFAULT_ROMANIZATION_BRIGHTNESS
+import com.hdemirbassmusic.music.lyrics.romanizationPercent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -70,6 +75,8 @@ fun LyricsSettingsScreen(navController: NavController) {
     val glowColor = Color(glowColorInt)
     var showGlowColorPicker by rememberSaveable { mutableStateOf(false) }
     val (appleBlur, onAppleBlurChange) = rememberPreference(AppleMusicLyricsBlurKey, defaultValue = true)
+    val (romanizationOpacity, setRomanizationOpacity) = rememberPreference(LyricsRomanizationOpacityKey, DEFAULT_ROMANIZATION_OPACITY)
+    val (romanizationBrightness, setRomanizationBrightness) = rememberPreference(LyricsRomanizationBrightnessKey, DEFAULT_ROMANIZATION_BRIGHTNESS)
     val (standardBlur, onStandardBlurChange) = rememberPreference(LyricsStandardBlurKey, defaultValue = false)
 
     if (showGlowColorPicker) {
@@ -90,6 +97,30 @@ fun LyricsSettingsScreen(navController: NavController) {
     }
 
     SettingsPage(navController = navController, title = stringResource(R.string.lyrics), horizontalPadding = 16.dp) {
+        IosSettingsGroup(
+            title = stringResource(R.string.romanization_appearance),
+            items = listOf(
+                IosSettingsItem(title = {
+                    GlassPercentageSlider(
+                        stringResource(R.string.romanization_opacity),
+                        romanizationPercent(romanizationOpacity, DEFAULT_ROMANIZATION_OPACITY),
+                        setRomanizationOpacity,
+                    )
+                }),
+                IosSettingsItem(title = {
+                    GlassPercentageSlider(
+                        stringResource(R.string.romanization_brightness),
+                        romanizationPercent(romanizationBrightness, DEFAULT_ROMANIZATION_BRIGHTNESS),
+                        setRomanizationBrightness,
+                    )
+                }),
+                IosSettingsItem(
+                    icon = painterResource(R.drawable.translate),
+                    title = { Text(stringResource(R.string.lyrics_romanize_title)) },
+                    onClick = { navController.navigate("settings/content/romanization") },
+                ),
+            ),
+        )
         IosSettingsGroup(title = stringResource(R.string.lyrics_animation_style), items = listOf(
             IosSettingsItem(
                 icon = painterResource(R.drawable.lyrics),

@@ -5,6 +5,12 @@
 
 package com.hdemirbassmusic.music.ui.component
 
+import com.hdemirbassmusic.music.constants.LyricsRomanizationOpacityKey
+import com.hdemirbassmusic.music.constants.LyricsRomanizationBrightnessKey
+import com.hdemirbassmusic.music.lyrics.DEFAULT_ROMANIZATION_OPACITY
+import com.hdemirbassmusic.music.lyrics.DEFAULT_ROMANIZATION_BRIGHTNESS
+import com.hdemirbassmusic.music.lyrics.romanizationPercent
+
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
@@ -196,6 +202,8 @@ import com.hdemirbassmusic.music.utils.rememberPreference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.time.Duration.Companion.seconds
@@ -440,6 +448,10 @@ fun Lyrics(
     val lyricsTextPosition by rememberEnumPreference(LyricsTextPositionKey, LyricsPosition.LEFT)
     val changeLyrics by rememberPreference(LyricsClickKey, true)
     val scrollLyrics by rememberPreference(LyricsScrollKey, true)
+    val storedRomanizationOpacity by rememberPreference(LyricsRomanizationOpacityKey, DEFAULT_ROMANIZATION_OPACITY)
+    val storedRomanizationBrightness by rememberPreference(LyricsRomanizationBrightnessKey, DEFAULT_ROMANIZATION_BRIGHTNESS)
+    val romanizationOpacity = romanizationPercent(storedRomanizationOpacity, DEFAULT_ROMANIZATION_OPACITY) / 100f
+    val romanizationBrightness = romanizationPercent(storedRomanizationBrightness, DEFAULT_ROMANIZATION_BRIGHTNESS) / 100f
     val romanizeJapaneseLyrics by rememberPreference(LyricsRomanizeJapaneseKey, true)
     val romanizeKoreanLyrics by rememberPreference(LyricsRomanizeKoreanKey, true)
     val romanizeRussianLyrics by rememberPreference(LyricsRomanizeRussianKey, true)
@@ -496,11 +508,27 @@ fun Lyrics(
 
     val isSynced = remember(lyrics) { lyrics != null && LyricsUtils.TIME_REGEX.containsMatchIn(lyrics) }
 
-    val lines = remember(lyrics, scope) {
-        if (lyrics == null || lyrics == LYRICS_NOT_FOUND) {
-            emptyList()
-        } else {
-            val hasTimestamps = LyricsUtils.TIME_REGEX.containsMatchIn(lyrics)
+    val lines = remember(lyrics) {
+        when {
+            lyrics == null || lyrics == LYRICS_NOT_FOUND -> emptyList()
+            isSynced -> listOf(LyricsEntry.HEAD_LYRICS_ENTRY) + parseLyrics(lyrics)
+            else -> lyrics.lines().mapIndexed { index, line -> LyricsEntry(index * 100L, line) }
+        }
+    }
+    val romanizationOptions = listOf(
+        romanizeJapaneseLyrics, romanizeKoreanLyrics, romanizeRussianLyrics, romanizeUkrainianLyrics,
+        romanizeSerbianLyrics, romanizeBulgarianLyrics, romanizeBelarusianLyrics, romanizeKyrgyzLyrics,
+        romanizeMacedonianLyrics, romanizeChineseLyrics, romanizeHindiLyrics, romanizePunjabiLyrics,
+        romanizeCyrillicByLine,
+    )
+    val showTrackRomanization = currentSong?.romanizeLyrics ?: true
+    LaunchedEffect(lines, romanizationOptions, showTrackRomanization) {
+        if (!showTrackRomanization) {
+            lines.forEach { if (it !== LyricsEntry.HEAD_LYRICS_ENTRY) it.romanizedTextFlow.value = null }
+            return@LaunchedEffect
+        }
+        if (lyrics.isNullOrBlank() || lines.isEmpty()) return@LaunchedEffect
+        withContext(Dispatchers.Default) {
             val isRussianLyrics = romanizeRussianLyrics && !romanizeCyrillicByLine && isRussian(lyrics)
             val isUkrainianLyrics = romanizeUkrainianLyrics && !romanizeCyrillicByLine && isUkrainian(lyrics)
             val isSerbianLyrics = romanizeSerbianLyrics && !romanizeCyrillicByLine && isSerbian(lyrics)
@@ -510,69 +538,41 @@ fun Lyrics(
             val isMacedonianLyrics = romanizeMacedonianLyrics && !romanizeCyrillicByLine && isMacedonian(lyrics)
             // A kanji-only line inside a Japanese sheet is not Chinese. The per-line kana
             // ratio cannot tell them apart, so classify the sheet once from its kana.
-            val japaneseSheet = isJapaneseLyrics(lyrics)
+            val japaneseSheet = lines.any { isJapaneseLyrics(it.text) }
 
-            val entries = if (hasTimestamps) {
-                parseLyrics(lyrics)
-            } else {
-                lyrics.lines().mapIndexed { index, line -> LyricsEntry(index * 100L, line) }
-            }
-
-            val romanizedEntries = entries.map { entry ->
+            for (entry in lines) {
+                currentCoroutineContext().ensureActive()
                 val text = entry.text
-                val newEntry = if (hasTimestamps) {
-                    LyricsEntry(
-                        time = entry.time,
-                        text = text,
-                        words = entry.words,
-                        agent = entry.agent,
-                        isBackground = entry.isBackground,
-                    )
-                } else {
-                    entry
-                }
-
+                if (text.isBlank()) continue
                 val cjkScript = LyricsUtils.cjkScriptFor(text, japaneseSheet)
 
-                if (romanizeJapaneseLyrics && cjkScript == LyricsUtils.CjkScript.JAPANESE) {
-                    scope.launch {
-                        romanizeJapanese(text)?.let { newEntry.romanizedTextFlow.value = it }
-                    }
-                }
-
-                if (romanizeKoreanLyrics && isKorean(text)) {
-                    scope.launch { newEntry.romanizedTextFlow.value = romanizeKorean(text) }
-                }
-
-                if (romanizeRussianLyrics && (if (romanizeCyrillicByLine) isRussian(text) else isRussianLyrics)) {
-                    scope.launch { newEntry.romanizedTextFlow.value = romanizeCyrillic(text) }
+                entry.romanizedTextFlow.value = if (cjkScript == LyricsUtils.CjkScript.JAPANESE) {
+                    if (romanizeJapaneseLyrics) {
+                        romanizeJapanese(LyricsUtils.japaneseLineText(entry))
+                    } else null
+                } else if (romanizeKoreanLyrics && isKorean(text)) {
+                    romanizeKorean(text)
+                } else if (romanizeRussianLyrics && (if (romanizeCyrillicByLine) isRussian(text) else isRussianLyrics)) {
+                    romanizeCyrillic(text)
                 } else if (romanizeUkrainianLyrics && (if (romanizeCyrillicByLine) isUkrainian(text) else isUkrainianLyrics)) {
-                    scope.launch { newEntry.romanizedTextFlow.value = romanizeCyrillic(text) }
+                    romanizeCyrillic(text)
                 } else if (romanizeSerbianLyrics && (if (romanizeCyrillicByLine) isSerbian(text) else isSerbianLyrics)) {
-                    scope.launch { newEntry.romanizedTextFlow.value = romanizeCyrillic(text) }
+                    romanizeCyrillic(text)
                 } else if (romanizeBulgarianLyrics && (if (romanizeCyrillicByLine) isBulgarian(text) else isBulgarianLyrics)) {
-                    scope.launch { newEntry.romanizedTextFlow.value = romanizeCyrillic(text) }
+                    romanizeCyrillic(text)
                 } else if (romanizeBelarusianLyrics && (if (romanizeCyrillicByLine) isBelarusian(text) else isBelarusianLyrics)) {
-                    scope.launch { newEntry.romanizedTextFlow.value = romanizeCyrillic(text) }
+                    romanizeCyrillic(text)
                 } else if (romanizeKyrgyzLyrics && (if (romanizeCyrillicByLine) isKyrgyz(text) else isKyrgyzLyrics)) {
-                    scope.launch { newEntry.romanizedTextFlow.value = romanizeCyrillic(text) }
+                    romanizeCyrillic(text)
                 } else if (romanizeMacedonianLyrics && (if (romanizeCyrillicByLine) isMacedonian(text) else isMacedonianLyrics)) {
-                    scope.launch { newEntry.romanizedTextFlow.value = romanizeCyrillic(text) }
+                    romanizeCyrillic(text)
                 } else if (romanizeChineseLyrics && cjkScript == LyricsUtils.CjkScript.CHINESE) {
-                    scope.launch { newEntry.romanizedTextFlow.value = romanizeChinese(text) }
+                    romanizeChinese(text)
                 } else if (romanizeHindiLyrics && isHindi(text)) {
-                    scope.launch { newEntry.romanizedTextFlow.value = romanizeHindi(text) }
+                    romanizeHindi(text)
                 } else if (romanizePunjabiLyrics && isPunjabi(text)) {
-                    scope.launch { newEntry.romanizedTextFlow.value = romanizePunjabi(text) }
-                }
-
-                newEntry
-            }
-
-            if (hasTimestamps) {
-                listOf(LyricsEntry.HEAD_LYRICS_ENTRY) + romanizedEntries
-            } else {
-                romanizedEntries
+                    romanizePunjabi(text)
+                } else null
             }
         }
     }
@@ -848,6 +848,8 @@ fun Lyrics(
         } else if (usesCrawlRenderer) {
             val lyricsOffset = currentSong?.song?.lyricsOffset?.toLong() ?: 0L
             StarCrawlLyrics(
+                romanizationOpacity = romanizationOpacity,
+                romanizationBrightness = romanizationBrightness,
                 lines = lines,
                 fontFamily = lyricsFontFamily,
                 fontSize = lyricsTextSize,
@@ -864,6 +866,9 @@ fun Lyrics(
                 fontSize = lyricsTextSize,
                 lineSpacing = lyricsLineSpacing,
                 showTranslation = hasActiveTranslations,
+                showRomanization = showTrackRomanization,
+                romanizationOpacity = romanizationOpacity,
+                romanizationBrightness = romanizationBrightness,
                 lines = lines,
                 positionMs = { (sliderPositionProvider() ?: playerConnection.player.currentPosition) + lyricsOffset },
                 useBlur = lyricsStandardBlur,
@@ -886,6 +891,8 @@ fun Lyrics(
             // timestamps, the regular list produces the same result with less work.
             val lyricsOffset = currentSong?.song?.lyricsOffset?.toLong() ?: 0L
             KaraokeLyrics(
+                romanizationOpacity = romanizationOpacity,
+                romanizationBrightness = romanizationBrightness,
                 fontFamily = lyricsFontFamily,
                 lines = lines,
                 positionMs = { currentPlaybackPosition + lyricsOffset },
@@ -1009,7 +1016,9 @@ fun Lyrics(
                             distanceFromCurrent = kotlin.math.abs(index - displayedCurrentLineIndex),
                             lyricsTextPosition = lyricsTextPosition,
                             textColor = textColor,
-                            showRomanized = currentSong?.romanizeLyrics == true && (
+                            romanizationOpacity = romanizationOpacity,
+                            romanizationBrightness = romanizationBrightness,
+                            showRomanized = showTrackRomanization && (
                                     romanizeJapaneseLyrics ||
                                             romanizeKoreanLyrics ||
                                             romanizeRussianLyrics ||
@@ -1078,7 +1087,9 @@ fun Lyrics(
                             distanceFromCurrent = kotlin.math.abs(index - displayedCurrentLineIndex),
                             lyricsTextPosition = lyricsTextPosition,
                             textColor = textColor,
-                            showRomanized = currentSong?.romanizeLyrics == true && (
+                            romanizationOpacity = romanizationOpacity,
+                            romanizationBrightness = romanizationBrightness,
+                            showRomanized = showTrackRomanization && (
                                     romanizeJapaneseLyrics ||
                                             romanizeKoreanLyrics ||
                                             romanizeRussianLyrics ||
@@ -1246,10 +1257,10 @@ fun Lyrics(
                         val romanizedText = romanizedTextState
                         val isRomanizedAvailable = romanizedText != null
                         
-                        val mainText = if (romanizeAsMain && isRomanizedAvailable) romanizedText else item.text
+                        val mainText = if (showTrackRomanization && romanizeAsMain && isRomanizedAvailable) romanizedText else item.text
                         val subText = if (romanizeAsMain && isRomanizedAvailable) item.text else romanizedText
                         
-                        val hasWordTimings = if (romanizeAsMain && isRomanizedAvailable) false else itemWords.isNotEmpty()
+                        val hasWordTimings = if (showTrackRomanization && romanizeAsMain && isRomanizedAvailable) false else itemWords.isNotEmpty()
                         
                         // Word-by-word animation styles
                         if (hasWordTimings && lyricsAnimationStyle == LyricsAnimationStyle.NONE) {
@@ -1794,7 +1805,7 @@ fun Lyrics(
                                 modifier = Modifier.vibrantChrome()
                             )
                         }
-                        if (currentSong?.romanizeLyrics == true
+                        if (showTrackRomanization
                             && (romanizeJapaneseLyrics ||
                                     romanizeKoreanLyrics ||
                                     romanizeRussianLyrics ||
@@ -1812,7 +1823,10 @@ fun Lyrics(
                     fontFamily = lyricsFontFamily,
                                     text = text,
                                     fontSize = 18.sp,
-                                    color = expressiveAccent.copy(alpha = 0.6f),
+                                    color = if (romanizeAsMain) expressiveAccent.copy(alpha = 0.6f)
+                                        else romanizationInk(expressiveAccent, romanizationBrightness).copy(alpha = romanizationOpacity),
+                                    style = if (romanizeAsMain) androidx.compose.ui.text.TextStyle.Default
+                                        else androidx.compose.ui.text.TextStyle(shadow = RomanizationShadow),
                                     textAlign = agentTextAlign,
                                     fontWeight = FontWeight.Normal,
                                     modifier = Modifier.padding(top = 2.dp)

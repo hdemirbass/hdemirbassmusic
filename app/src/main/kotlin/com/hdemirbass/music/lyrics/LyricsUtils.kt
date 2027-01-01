@@ -437,6 +437,8 @@ object LyricsUtils {
             if (japaneseTokenizerInstance == null && !japaneseTokenizerLoadFailed) {
                 try {
                     japaneseTokenizerInstance = Tokenizer()
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     japaneseTokenizerLoadFailed = true
                 }
@@ -476,7 +478,7 @@ object LyricsUtils {
 
     suspend fun romanizeJapanese(text: String): String? = withContext(Dispatchers.Default) {
         if (text.isBlank()) return@withContext null
-        val tokenizer = japaneseTokenizer() ?: return@withContext null
+        val tokenizer = japaneseTokenizer() ?: return@withContext romanizeKanaFallback(text)
 
         val tokens = try {
             tokenizer.tokenize(text)
@@ -486,20 +488,32 @@ object LyricsUtils {
             // A dictionary/parse failure must not escape: this runs once per lyric line, and
             // a throw here cancelled the composition scope and dropped the rest of the sheet.
             null
-        } ?: return@withContext null
+        } ?: return@withContext romanizeKanaFallback(text)
 
-        val romanizedTokens = tokens.mapIndexed { index, token ->
-            val reading = token.reading?.takeIf { it.isNotEmpty() && it != "*" } ?: token.surface
-            val nextReading = tokens.getOrNull(index + 1)
-                ?.let { next -> next.reading?.takeIf { it.isNotEmpty() && it != "*" } ?: next.surface }
-            katakanaToRomaji(reading, nextReading)
-        }
-        val romanized = romanizedTokens.joinToString(" ").trim()
+        val romanized = buildString {
+            tokens.forEachIndexed { index, token ->
+                val reading = token.reading?.takeIf { it.isNotEmpty() && it != "*" } ?: token.surface
+                val nextReading = tokens.getOrNull(index + 1)
+                    ?.let { next -> next.reading?.takeIf { it.isNotEmpty() && it != "*" } ?: next.surface }
+                val previous = tokens.getOrNull(index - 1)
+                val joinsPrevious = token.partOfSpeechLevel1 == "助動詞" ||
+                    token.partOfSpeechLevel2 == "接続助詞" || previous?.surface?.endsWith("っ") == true
+                if (isNotEmpty() && !last().isWhitespace() && !joinsPrevious && !reading.first().isWhitespace()) {
+                    append(' ')
+                }
+                append(katakanaToRomaji(reading, nextReading))
+            }
+        }.trim()
         // Kanji the dictionary has no reading for stay as they are, so a line can come back
         // untransliterated. Report it as "no romanization" rather than publishing a duplicate
         // of the original line under it.
-        romanized.takeIf { line -> line.any(::isLatinLetter) }
+        romanized.takeIf { line -> line.any(::isLatinLetter) } ?: romanizeKanaFallback(text)
     }
+
+    internal fun romanizeKanaFallback(text: String): String? =
+        text.takeIf { hasKana(it) && it.none(::isCjkIdeograph) }
+            ?.let { katakanaToRomaji(it) }
+            ?.takeIf { it.any(::isLatinLetter) }
 
     /**
      * Converts kana to romaji. Accepts katakana, hiragana, and halfwidth katakana: a token
@@ -862,6 +876,26 @@ object LyricsUtils {
      * line is indistinguishable from Chinese on its own.
      */
     fun hasKana(text: String): Boolean = text.any(::isKanaLetter)
+
+    private val timingSpaces = Regex("\\s+")
+
+    // Some providers serialize timed fragments with a space between every fragment.
+    internal fun japaneseLineText(entry: LyricsEntry): String {
+        val text = entry.text
+        if (entry.words.isNullOrEmpty()) return text
+        return text.replace(timingSpaces) { match ->
+            val before = text.getOrNull(match.range.first - 1)
+            val after = text.getOrNull(match.range.last + 1)
+            if (before != null && after != null && isJapaneseLetter(before) && isJapaneseLetter(after)) {
+                ""
+            } else {
+                match.value
+            }
+        }
+    }
+
+    private fun isJapaneseLetter(char: Char): Boolean =
+        isKanaLetter(char) || isCjkIdeograph(char) || char == 'ー'
 
     /**
      * Classifies a whole lyric sheet as Japanese. Per-line detection misread every

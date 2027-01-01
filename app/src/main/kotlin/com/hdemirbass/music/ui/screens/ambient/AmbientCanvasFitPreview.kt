@@ -30,9 +30,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import com.hdemirbassmusic.music.ui.ios.compat.FilterChip
+import com.hdemirbassmusic.music.ui.ios.compat.Text
+import com.hdemirbassmusic.music.ui.ios.foundation.IosTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -114,8 +114,8 @@ fun AmbientCanvasFitPreview(
     Column(modifier = modifier.fillMaxWidth()) {
         Text(
             text = stringResource(R.string.ambient_canvas_fit_preview).uppercase(),
-            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = IosTheme.typography.caption.copy(fontWeight = FontWeight.SemiBold),
+            color = IosTheme.colors.secondaryLabel,
             modifier = Modifier.padding(bottom = 8.dp, top = 4.dp),
         )
 
@@ -123,7 +123,7 @@ fun AmbientCanvasFitPreview(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(AppleTokens.CardCorner))
-                .background(MaterialTheme.colorScheme.surfaceContainer)
+                .background(IosTheme.colors.secondarySystemGroupedBackground)
                 .padding(12.dp),
         ) {
             BoxWithConstraints(
@@ -255,8 +255,8 @@ fun AmbientCanvasFitPreview(
             ) {
                 Text(
                     text = stringResource(R.string.ambient_canvas_fit_preview_shape),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = IosTheme.typography.caption,
+                    color = IosTheme.colors.secondaryLabel,
                 )
                 AmbientCanvasPreviewShape.entries.forEach { option ->
                     FilterChip(
@@ -284,8 +284,8 @@ fun AmbientCanvasFitPreview(
                         stringResource(fitNoteRes(fitMode)),
                     )
                 },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = IosTheme.typography.footnote,
+                color = IosTheme.colors.secondaryLabel,
                 modifier = Modifier.padding(top = 8.dp),
             )
         }

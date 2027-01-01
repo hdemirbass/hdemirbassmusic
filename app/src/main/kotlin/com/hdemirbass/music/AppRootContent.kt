@@ -288,7 +288,8 @@ internal fun AppRootContent(
 
             val accountImageUrl by AccountImageState.url.collectAsStateWithLifecycle()
             val (sidebarAccountName) = rememberPreference(com.hdemirbassmusic.music.constants.AccountNameKey, "")
-            val navBackStackEntry by navController.currentBackStackEntryAsState()
+            val navBackStackState = navController.currentBackStackEntryAsState()
+            val navBackStackEntry by navBackStackState
             val (previousTab, setPreviousTab) = rememberSaveable { mutableStateOf("home") }
 
             val navItems = rememberAppNavItems()
@@ -375,11 +376,13 @@ internal fun AppRootContent(
 
             val search = rememberAppSearchController(navController, localOnlyMode, activity.lifecycleScope)
             val (query, onQueryChange) = search.query
-            var searchKeyboardActive by search.keyboardActive
+            val searchKeyboardState = search.keyboardActive
+            var searchKeyboardActive by searchKeyboardState
 
-            val currentRoute by remember {
+            val currentRouteState = remember(navBackStackState) {
                 derivedStateOf { navBackStackEntry?.destination?.route }
             }
+            val currentRoute by currentRouteState
             LaunchedEffect(currentRoute) {
                 Timber.tag("Navigation").d("route -> $currentRoute")
             }
@@ -407,13 +410,14 @@ internal fun AppRootContent(
                 }
             }
 
-            val inSearchScreen by remember {
+            val inSearchScreenState = remember(currentRouteState) {
                 derivedStateOf {
                     currentRoute?.startsWith("search/") == true ||
                         currentRoute == Screens.Search.route
                 }
             }
-            val inSearchInputScreen by remember {
+            val inSearchScreen by inSearchScreenState
+            val inSearchInputScreen by remember(currentRouteState) {
                 derivedStateOf { currentRoute == Screens.Search.route }
             }
             LaunchedEffect(inSearchScreen) {
@@ -469,14 +473,15 @@ internal fun AppRootContent(
             // phones keep it parked at zero: an animated value here would tick on every frame
             // of a navigation transition and re-key the shared player-aware window insets
             // (~164 consumers) on each one.
+            val sideBarContentInsetTarget = when {
+                !showRail -> 0.dp
+                topNavigation && !topNavMenuOpen -> 0.dp
+                isSettingsRoute -> 0.dp
+                sideBarCollapsed && !topNavigation -> SideBarCollapsedWidth + SideBarMargin * 2
+                else -> SideBarContentInset
+            }
             val sideBarContentInsetRaw by animateDpAsState(
-                targetValue = when {
-                    !showRail -> 0.dp
-                    topNavigation && !topNavMenuOpen -> 0.dp
-                    isSettingsRoute -> 0.dp
-                    sideBarCollapsed && !topNavigation -> SideBarCollapsedWidth + SideBarMargin * 2
-                    else -> SideBarContentInset
-                },
+                targetValue = sideBarContentInsetTarget,
                 animationSpec = spring(0.9f, 400f),
                 label = "sideBarContentInset",
             )
@@ -488,14 +493,15 @@ internal fun AppRootContent(
                 0.dp
             }
 
-            val navigationBarHeight by animateDpAsState(
+            val navigationBarHeightState = animateDpAsState(
                 targetValue = if (shouldShowNavigationBar && !showRail) NavigationBarHeight else 0.dp,
                 animationSpec = NavigationBarAnimationSpec,
                 label = "navBarHeight",
             )
 
-            val playerMediaMetadata by playerConnection?.mediaMetadata?.collectAsStateWithLifecycle()
+            val playerMediaMetadataState = playerConnection?.mediaMetadata?.collectAsStateWithLifecycle()
                 ?: remember { mutableStateOf(null) }
+            val playerMediaMetadata by playerMediaMetadataState
             val playerBottomSheetState = rememberBottomSheetState(
                 dismissedBound = 0.dp,
                 // Keep the sheet's own mini player hidden; the nav surface hosts it.
@@ -527,11 +533,16 @@ internal fun AppRootContent(
             // returning from Settings. The boolean flips once, so downstream
             // invalidation is a single frame and the pill rides the bar's
             // draw-phase translationY without recomposition churn.
-            val hasDockedPlayerAccessory by remember(showRail, shouldShowNavigationBar) {
+            val hasDockedPlayerAccessory by remember(
+                playerMediaMetadataState, navigationBarHeightState, inSearchScreenState,
+                searchKeyboardState, showRail, shouldShowNavigationBar,
+            ) {
                 derivedStateOf {
-                    playerMediaMetadata != null && !showRail && shouldShowNavigationBar &&
-                        navigationBarHeight > 0.dp &&
-                        (!inSearchScreen || !searchKeyboardActive)
+                    shouldShowDockedPlayerAccessory(
+                        hasMedia = playerMediaMetadataState.value != null,
+                        navigationVisible = !showRail && shouldShowNavigationBar && navigationBarHeightState.value > 0.dp,
+                        searchKeyboardOccludesBar = inSearchScreenState.value && searchKeyboardState.value,
+                    )
                 }
             }
 
@@ -553,7 +564,7 @@ internal fun AppRootContent(
                 reservesStandaloneMini,
                 showRail,
                 hasDockedPlayerAccessory,
-                sideBarContentInset,
+                sideBarContentInsetTarget,
                 inSearchInputScreen,
             ) {
                 var bottom = bottomInset
@@ -570,7 +581,7 @@ internal fun AppRootContent(
                     // padding, so rows start clear of the panel but the list
                     // still spans the full width and scrolls under its glass.
                     .add(
-                        WindowInsets(left = if (showRail) sideBarContentInset else 0.dp)
+                        WindowInsets(left = sideBarContentInsetTarget)
                     )
             }
             appBarScrollBehavior(
@@ -1253,7 +1264,7 @@ internal fun AppRootContent(
                                         .graphicsLayer {
                                             val hiddenOffset =
                                                 size.height + (bottomInset + 8.dp).toPx()
-                                            val navBarHeightPx = navigationBarHeight.toPx()
+                                            val navBarHeightPx = navigationBarHeightState.value.toPx()
                                             translationY = if (navBarHeightPx == 0f) {
                                                 hiddenOffset
                                             } else {

@@ -6,30 +6,18 @@
 package com.hdemirbassmusic.music.ui.screens.settings
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
-import com.hdemirbassmusic.music.LocalPlayerAwareWindowInsets
 import com.hdemirbassmusic.music.R
 import com.hdemirbassmusic.music.constants.AmbientAutoHideBackButtonEnabledKey
 import com.hdemirbassmusic.music.constants.AmbientCanvasAnchorSide
@@ -59,22 +47,19 @@ import com.hdemirbassmusic.music.constants.AmbientVideoCanvasDimKey
 import com.hdemirbassmusic.music.constants.AmbientVideoCanvasEnabledKey
 import com.hdemirbassmusic.music.constants.CanvasSource
 import com.hdemirbassmusic.music.constants.LyricsTextSizeKey
-import com.hdemirbassmusic.music.ui.component.GlassSwitchCompat as Switch
-import com.hdemirbassmusic.music.ui.component.IconButton
 import com.hdemirbassmusic.music.ui.component.IosSettingsGroup
 import com.hdemirbassmusic.music.ui.component.IosSettingsItem
-import com.hdemirbassmusic.music.ui.utils.appTopBarWindowInsets
-import com.hdemirbassmusic.music.ui.utils.backToMain
+import com.hdemirbassmusic.music.ui.ios.compat.RadioButton
+import com.hdemirbassmusic.music.ui.ios.compat.Slider
+import com.hdemirbassmusic.music.ui.ios.compat.Switch
+import com.hdemirbassmusic.music.ui.ios.compat.Text
+import com.hdemirbassmusic.music.ui.ios.foundation.IosTheme
 import com.hdemirbassmusic.music.utils.rememberEnumPreference
 import com.hdemirbassmusic.music.utils.rememberPreference
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AmbientModeSettings(
-    navController: NavController,
-    scrollBehavior: TopAppBarScrollBehavior,
-) {
+fun AmbientModeSettings(navController: NavController) {
     val (videoCanvasEnabled, onVideoCanvasEnabledChange) = rememberPreference(
         AmbientVideoCanvasEnabledKey,
         defaultValue = false,
@@ -168,26 +153,15 @@ fun AmbientModeSettings(
         defaultValue = true,
     )
 
-    Column(
-        modifier = Modifier
-            .windowInsetsPadding(
-                LocalPlayerAwareWindowInsets.current.only(
-                    WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom,
-                )
-            )
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp)
+    SettingsPage(
+        navController = navController,
+        title = stringResource(R.string.ambient_mode),
+        horizontalPadding = 16.dp,
     ) {
-        Spacer(
-            Modifier.windowInsetsPadding(
-                LocalPlayerAwareWindowInsets.current.only(WindowInsetsSides.Top)
-            )
-        )
-
         Text(
             text = stringResource(R.string.ambient_mode_settings_desc),
-            color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
-            style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
+            color = IosTheme.colors.secondaryLabel,
+            style = IosTheme.typography.footnote,
             modifier = Modifier.padding(top = 16.dp, bottom = 24.dp),
         )
 
@@ -540,25 +514,7 @@ fun AmbientModeSettings(
             )
         )
 
-        Spacer(Modifier.height(36.dp))
     }
-
-    TopAppBar(
-        windowInsets = appTopBarWindowInsets(),
-        scrollBehavior = scrollBehavior,
-        title = { Text(stringResource(R.string.ambient_mode)) },
-        navigationIcon = {
-            IconButton(
-                onClick = navController::navigateUp,
-                onLongClick = navController::backToMain,
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.arrow_back),
-                    contentDescription = null,
-                )
-            }
-        },
-    )
 }
 
 @Composable
@@ -609,7 +565,7 @@ private fun radioItem(
     enabled: Boolean,
     onClick: () -> Unit,
 ): IosSettingsItem = IosSettingsItem(
-    leadingContent = {
+    trailingContent = {
         RadioButton(
             selected = selected,
             onClick = null,
@@ -634,26 +590,26 @@ private fun AmbientSliderSetting(
     onValueChange: (Float) -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
-        androidx.compose.foundation.layout.Row(
+        Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text = title,
-                style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
-                color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
+                style = IosTheme.typography.headline,
+                color = IosTheme.colors.label,
                 modifier = Modifier.weight(1f),
             )
             Text(
                 text = valueLabel,
-                style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
-                color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
+                style = IosTheme.typography.subheadline,
+                color = IosTheme.colors.secondaryLabel,
             )
         }
         Text(
             text = description,
-            style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
-            color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
+            style = IosTheme.typography.footnote,
+            color = IosTheme.colors.secondaryLabel,
             modifier = Modifier.padding(top = 2.dp),
         )
         Slider(

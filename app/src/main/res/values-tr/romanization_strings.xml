@@ -1,0 +1,7 @@
+<resources>
+    <string name="romanization_appearance">Latinleştirme görünümü</string>
+    <string name="romanization_opacity">Latinleştirilmiş sözlerin opaklığı</string>
+    <string name="romanization_brightness">Latinleştirilmiş sözlerin parlaklığı</string>
+    <string name="liquid_glass_blur_strength">Bulanıklık düzeyi</string>
+    <string name="settings_percentage_value">%%%1$d</string>
+</resources>
