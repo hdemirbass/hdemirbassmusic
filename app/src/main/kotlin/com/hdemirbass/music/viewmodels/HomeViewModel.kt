@@ -47,6 +47,7 @@ import com.hdemirbassmusic.music.db.entities.SpeedDialItem
 import com.hdemirbassmusic.music.extensions.filterVideoSongs
 import com.hdemirbassmusic.music.extensions.toEnum
 import com.hdemirbassmusic.music.models.SimilarRecommendation
+import com.hdemirbassmusic.music.ui.screens.isListenAgainSectionTitle
 import com.hdemirbassmusic.music.ui.screens.wrapped.WrappedAudioService
 import com.hdemirbassmusic.music.ui.screens.wrapped.WrappedManager
 import com.hdemirbassmusic.music.utils.SyncUtils
@@ -746,7 +747,7 @@ class HomeViewModel(
         YouTube.home().onSuccess { page ->
             val seenTitles = mutableSetOf<String>()
             val sections = (page.sections + newReleases.await()).mapNotNull { section ->
-                if (!seenTitles.add(section.title.lowercase())) return@mapNotNull null
+                if (!seenTitles.add(section.title.lowercase(java.util.Locale.ROOT))) return@mapNotNull null
                 val filteredItems = filterHomeItems(
                     section.items,
                     hideExplicit,
@@ -755,10 +756,11 @@ class HomeViewModel(
                 )
                 if (filteredItems.isEmpty()) null else section.copy(items = filteredItems)
             }
-            val listenAgainTitle = context.getString(R.string.keep_listening)
+            // YouTube Music localizes this section's title ("Dinlemeye devam
+            // edin" in Turkish); match the known variants so it canonicalizes
+            // to HomeSection.ListenAgain whatever language the API answered in.
             val listenAgainSection = sections.firstOrNull {
-                it.title.trim().equals(listenAgainTitle.trim(), ignoreCase = true) ||
-                    it.title.trim().equals("Listen again", ignoreCase = true)
+                isListenAgainSectionTitle(it.title, context.getString(R.string.keep_listening))
             }
             listenAgain.value = listenAgainSection
             homePage.value = page.copy(sections = sections.filterNot { it == listenAgainSection })

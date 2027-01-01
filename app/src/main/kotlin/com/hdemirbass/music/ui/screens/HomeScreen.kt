@@ -263,19 +263,22 @@ internal const val LocalShelfRows = 2
 internal const val LocalListPreview = 6
 
 sealed class HomeSection(val id: String, val baseWeight: Int) {
+    // baseWeight defines the default order and must sort the arrangeable ids in
+    // ArrangeableHomeSectionIds order, so "no custom order" on Home matches the
+    // rows shown (and restored by Reset) in the Arrange screen.
     /** The "star of the day" card. Always first, never shuffled. */
     data object Hero : HomeSection("hero", 110)
-    data object SpeedDial : HomeSection("speed_dial", 100)
+    data object ListenAgain : HomeSection("keep_listening", 100)
     data object QuickPicks : HomeSection("quick_picks", 90)
-    data object DailyDiscover : HomeSection("daily_discover", 80)
-    data object ListenAgain : HomeSection("keep_listening", 50)
-    data object TopSongs : HomeSection("top_songs", 55)
-    data object AccountPlaylists : HomeSection("account_playlists", 40)
-    data object ForgottenFavorites : HomeSection("forgotten_favorites", 30)
-    data object FromTheCommunity : HomeSection("from_the_community", 20)
+    data object SpeedDial : HomeSection("speed_dial", 80)
+    data object FromTheCommunity : HomeSection("from_the_community", 70)
+    data object DailyDiscover : HomeSection("daily_discover", 60)
+    data object AccountPlaylists : HomeSection("account_playlists", 50)
+    data object TopSongs : HomeSection("top_songs", 45)
+    data object ForgottenFavorites : HomeSection("forgotten_favorites", 40)
     data class SimilarRecommendation(val index: Int) : HomeSection("similar_recommendation_$index", 10)
     data class HomePageSection(val index: Int) : HomeSection("home_page_section_$index", 10)
-    data object MoodAndGenres : HomeSection("mood_and_genres", 5)
+    data object MoodAndGenres : HomeSection("mood_and_genres", 10)
 }
 
 /** Picks the Home for the current mode before either view model exists, so local mode never builds the online feed. */

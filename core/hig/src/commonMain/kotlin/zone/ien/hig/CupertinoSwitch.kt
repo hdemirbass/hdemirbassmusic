@@ -96,6 +96,11 @@ fun CupertinoSwitch(
     interactionSource: MutableInteractionSource = remember { MutableInteractionSource() },
 ) {
     val updatedChecked by rememberUpdatedState(checked)
+    // The drag callbacks below live in a DampedDragAnimation remembered once for this
+    // switch's lifetime, so they must read the latest onCheckedChange rather than the
+    // lambda captured at first composition — a stale lambda recomputes the caller's
+    // next state from an old snapshot and toggles clobber each other.
+    val updatedOnCheckedChange by rememberUpdatedState(onCheckedChange)
     val haptic = LocalHapticFeedback.current
 
     LaunchedEffect(0) {
@@ -124,11 +129,11 @@ fun CupertinoSwitch(
             onDragStopped = {
                 if (didDrag) {
                     fraction = if (targetValue >= 0.5f) 1f else 0f
-                    onCheckedChange(fraction == 1f)
+                    updatedOnCheckedChange(fraction == 1f)
                     didDrag = false
                 } else {
                     fraction = if (updatedChecked) 0f else 1f
-                    onCheckedChange(fraction == 1f)
+                    updatedOnCheckedChange(fraction == 1f)
                 }
             },
             onDrag = { _, dragAmount ->
