@@ -7,6 +7,7 @@ package com.hdemirbassmusic.music.lyrics
 
 import com.atilika.kuromoji.ipadic.Tokenizer
 import com.github.promeg.pinyinhelper.Pinyin
+import com.hdemirbassmusic.music.db.entities.SongEntity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -451,7 +452,19 @@ object LyricsUtils {
     private val CJK_PUNCTUATION_SPACING_REGEX =
         Regex("\\s+([\uFF0C\u3002\uFF01\uFF1F\uFF1B\uFF1A\u3001\uFF08\uFF09\u300A\u300B\u3008\u3009\u3010\u3011\u300E\u300F\u300C\u300D])")
 
+    internal fun normalizeLyricsText(raw: String): String =
+        raw.trim { it.isWhitespace() || it == '\uFEFF' || it == '\u0000' }
+            .replace("\r\n", "\n")
+            .replace('\r', '\n')
+
     fun parseLyrics(lyrics: String): List<LyricsEntry> = TimedLyricsParser.parse(lyrics)
+
+    internal fun displayLines(text: String, synced: Boolean): List<LyricsEntry> =
+        if (synced) {
+            listOf(LyricsEntry.HEAD_LYRICS_ENTRY) + parseLyrics(text)
+        } else {
+            text.lines().mapIndexed { index, line -> LyricsEntry(index * 100L, line) }
+        }
 
     fun findCurrentLineIndex(
         lines: List<LyricsEntry>,
@@ -474,6 +487,32 @@ object LyricsUtils {
             }
         }
         return if (firstPast == 0) -1 else firstPast - 1
+    }
+
+    internal fun trackRomanizationEnabled(lyricsId: String?, song: SongEntity?): Boolean =
+        song?.takeIf { it.id == lyricsId }?.romanizeLyrics ?: true
+
+    private val romajiWord = Regex("""(?:[kgsztdnhbpmyrwfjv]?y?[aiueo]|sh[aiueo]|ch[aiueo]|tsu|n|([kstp])(?=\1))+""")
+
+    // Some embedded LRC sheets repeat [time] Japanese / reading / translation.
+    // Require the complete format so a lone translation cannot become a reading.
+    internal fun embeddedReadings(text: String): Map<Long, String> {
+        val readings = mutableMapOf<Long, String>()
+        for (block in text.split("\n\n")) {
+            val rows = block.trim().lines()
+            if (rows.size != 3 || !isJapaneseLyrics(rows[0]) || TIME_REGEX.containsMatchIn(rows[2])) return emptyMap()
+            val reading = rows[1].trim()
+            if (!reading.lowercase(Locale.ROOT).split(timingSpaces).all { it.length <= 64 && romajiWord.matches(it) }) {
+                return emptyMap()
+            }
+            val entry = parseLyrics(rows[0]).singleOrNull() ?: return emptyMap()
+            if (entry.words != null || readings.put(entry.time, reading) != null) return emptyMap()
+        }
+        return readings
+    }
+
+    internal suspend fun updateJapaneseRomanization(entry: LyricsEntry, enabled: Boolean, reading: String? = null) {
+        entry.romanizedTextFlow.value = if (enabled) reading ?: romanizeJapanese(japaneseLineText(entry)) else null
     }
 
     suspend fun romanizeJapanese(text: String): String? = withContext(Dispatchers.Default) {
@@ -511,9 +550,10 @@ object LyricsUtils {
     }
 
     internal fun romanizeKanaFallback(text: String): String? =
-        text.takeIf { hasKana(it) && it.none(::isCjkIdeograph) }
+        // Keep unread kanji in place when the dictionary is unavailable. Kana still have a reading.
+        text.takeIf(::hasKana)
             ?.let { katakanaToRomaji(it) }
-            ?.takeIf { it.any(::isLatinLetter) }
+            ?.takeIf { it != text && it.any(::isLatinLetter) }
 
     /**
      * Converts kana to romaji. Accepts katakana, hiragana, and halfwidth katakana: a token

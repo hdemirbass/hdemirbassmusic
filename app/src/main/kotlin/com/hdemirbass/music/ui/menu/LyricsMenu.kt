@@ -392,15 +392,17 @@ fun LyricsMenu(
         }
     }
 
-    var showRomanization by rememberSaveable { mutableStateOf(false) }
-    var isChecked by remember { mutableStateOf(songProvider()?.romanizeLyrics ?: true) }
+    val trackId = mediaMetadataProvider().id
+    val track = songProvider()?.takeIf { it.id == trackId }
+    var isChecked by remember(trackId, track?.romanizeLyrics) { mutableStateOf(track?.romanizeLyrics ?: true) }
+    val setRomanization: (Boolean) -> Unit = { enabled ->
+        if (track != null && songProvider()?.id == trackId) {
+            isChecked = enabled
+            database.transaction { updateTrackRomanization(trackId, enabled) }
+        }
+    }
 
     var lyricsOffset by rememberSaveable { mutableIntStateOf(songProvider()?.lyricsOffset ?: 0) }
-
-    // Refresh the setting when the active song changes.
-    LaunchedEffect(songProvider()) {
-        isChecked = songProvider()?.romanizeLyrics ?: true
-    }
 
     LaunchedEffect(songProvider()) {
         lyricsOffset = songProvider()?.lyricsOffset ?: 0
@@ -579,25 +581,12 @@ fun LyricsMenu(
                                     contentDescription = null,
                                 )
                             },
-                            onClick = {
-                                isChecked = !isChecked
-                                songProvider()?.let { song ->
-                                    database.query {
-                                        upsert(song.copy(romanizeLyrics = isChecked))
-                                    }
-                                }
-                            },
+                            onClick = { setRomanization(!isChecked) },
                             trailingContent = {
                                 Switch(
                                     checked = isChecked,
-                                    onCheckedChange = { newCheckedState ->
-                                        isChecked = newCheckedState
-                                        songProvider()?.let { song ->
-                                            database.query {
-                                                upsert(song.copy(romanizeLyrics = newCheckedState))
-                                            }
-                                        }
-                                    }
+                                    onCheckedChange = setRomanization,
+                                    enabled = track != null,
                                 )
                             }
                         )

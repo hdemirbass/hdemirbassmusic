@@ -10,13 +10,15 @@ import androidx.compose.runtime.setValue
 import java.util.Locale
 import kotlin.random.Random
 
+internal const val OtherRecommendationsId = "other_recommendations"
+
 /**
  * The fixed sections the user can arrange, in the order Home shows them by default.
  *
  * These stable ids are the contract between the Arrange screen, the saved
  * preferences, and [buildHomeSections] — they never depend on the device or
  * YouTube Music language, so a saved arrangement survives locale changes.
- * `HomeSection.baseWeight` must sort in this same order.
+ * The recommendations group has no fixed position until the user moves it.
  */
 internal val ArrangeableHomeSectionIds = listOf(
     "hero",
@@ -28,6 +30,7 @@ internal val ArrangeableHomeSectionIds = listOf(
     "account_playlists",
     "forgotten_favorites",
     "mood_and_genres",
+    OtherRecommendationsId,
 )
 
 /**
@@ -37,14 +40,14 @@ internal val ArrangeableHomeSectionIds = listOf(
  */
 internal fun parseHomeSectionIds(raw: String): List<String> =
     raw.lineSequence()
-        .map { it.trim().lowercase(Locale.ROOT) }
+        .map { it.normalizedHomeKey() }
         .filter(String::isNotEmpty)
         .distinct()
         .toList()
 
 /** Encodes section ids for a newline-separated preference value. */
 internal fun encodeHomeSectionIds(ids: Collection<String>): String =
-    ids.joinToString("\n") { it.trim().lowercase(Locale.ROOT) }
+    ids.joinToString("\n") { it.normalizedHomeKey() }
 
 /** The hidden set that results from showing or hiding one section. */
 internal fun toggledHiddenSectionIds(
@@ -89,13 +92,43 @@ private fun defaultSectionWeight(section: HomeSection): Int = when (section) {
  * "keep listening" label plus the English titles — with [Locale.ROOT] casing,
  * never the device default locale.
  */
-internal fun isListenAgainSectionTitle(title: String, keepListeningLabel: String): Boolean {
-    val normalized = title.trim().lowercase(Locale.ROOT)
-    if (normalized.isEmpty()) return false
-    return normalized == "listen again" ||
-        normalized == "keep listening" ||
-        normalized == "dinlemeye devam edin" ||
-        normalized == keepListeningLabel.trim().lowercase(Locale.ROOT)
+internal fun isListenAgainSectionTitle(title: String, keepListeningLabel: String): Boolean =
+    title.isNotBlank() && (homeSectionId(title) == HomeSection.ListenAgain.id ||
+        title.normalizedHomeKey() == keepListeningLabel.normalizedHomeKey())
+
+private fun String.normalizedHomeKey() =
+    trim().lowercase(Locale.ROOT).replace("i\u0307", "i").replace('ı', 'i')
+
+internal fun homeSectionId(title: String, label: String? = null): String? =
+    shelfId(title.normalizedHomeKey()) ?: label?.let { shelfId(it.normalizedHomeKey()) }
+
+private fun shelfId(name: String): String? = when (name) {
+    "top picks for you", "featured card", "senin için en iyi seçimler",
+    "sizin için en iyi seçimler" -> HomeSection.Hero.id
+    "your playlists", "your youtube playlists", "youtube playlists", "youtube çalma listeleriniz",
+    "çalma listeleriniz" -> HomeSection.AccountPlaylists.id
+    "listen again", "keep listening", "dinlemeye devam edin", "tekrar dinleyin" -> HomeSection.ListenAgain.id
+    "speed dial", "hizli arama" -> HomeSection.SpeedDial.id
+    "quick picks", "hizli seçimler", "hizli seçim" -> HomeSection.QuickPicks.id
+    "from the community", "topluluktan", "topluluktan gelenler" -> HomeSection.FromTheCommunity.id
+    "daily discover", "günlük keşif", "günlük keşifler" -> HomeSection.DailyDiscover.id
+    "forgotten favorites", "forgotten favourites", "unutulan favoriler",
+    "unutulmuş favoriler" -> HomeSection.ForgottenFavorites.id
+    "moods and genres", "mood and genres", "ruh hali ve türler", "ruh halleri ve türler" -> HomeSection.MoodAndGenres.id
+    else -> null
+}
+
+internal val HomeSection.arrangementId: String
+    get() = when (this) {
+        is HomeSection.HomePageSection -> groupId ?: OtherRecommendationsId
+        is HomeSection.SimilarRecommendation, HomeSection.TopSongs -> OtherRecommendationsId
+        else -> id
+    }
+
+internal fun HomeSection.isVisibleOnHome(hidden: Set<String>): Boolean {
+    if (id in hidden || arrangementId in hidden) return false
+    // The remote Top Picks shelf also belongs to recommendations. The local hero does not.
+    return this !is HomeSection.HomePageSection || groupId != HomeSection.Hero.id || OtherRecommendationsId !in hidden
 }
 
 /** Builds Home's ordered section list: default weights, a saved custom order, or a seeded shuffle. */
@@ -106,6 +139,8 @@ internal fun buildHomeSections(
     savedSectionOrder: String,
     hiddenSectionIds: String,
     randomSeed: Long,
+    hasFeaturedItems: Boolean = false,
+    hasOtherRails: Boolean = false,
 ): List<HomeSection> {
     val quickPicks = homeState.quickPicks
     val communityPlaylists = homeState.communityPlaylists
@@ -120,7 +155,11 @@ internal fun buildHomeSections(
     val hidden = parseHomeSectionIds(hiddenSectionIds).toSet()
     val list = mutableListOf<HomeSection>()
 
-    if (heroCardEnabled && quickPicks?.isNotEmpty() == true) list.add(HomeSection.Hero)
+    val showOther = OtherRecommendationsId !in hidden
+    if (heroCardEnabled && ((showOther && hasFeaturedItems) || !quickPicks.isNullOrEmpty())) {
+        list.add(HomeSection.Hero)
+    }
+    if (hasOtherRails) list.add(HomeSection.OtherRails)
     // Speed Dial: pinned items (long-press menu > Pin), same compact shelf as Top Songs.
     if (homeState.speedDialItems.isNotEmpty()) list.add(HomeSection.SpeedDial)
     if (quickPicks?.isNotEmpty() == true) list.add(HomeSection.QuickPicks)
@@ -139,14 +178,14 @@ internal fun buildHomeSections(
         list.add(HomeSection.SimilarRecommendation(i))
     }
 
-    homePage?.sections?.indices?.take(MaxHomePageSections)?.forEach { i ->
-        list.add(HomeSection.HomePageSection(i))
+    homePage?.sections?.take(MaxHomePageSections)?.forEachIndexed { index, section ->
+        list.add(HomeSection.HomePageSection(index, homeSectionId(section.title, section.label)))
     }
 
     if (explorePage?.moodAndGenres != null) list.add(HomeSection.MoodAndGenres)
 
     // Apply hidden-section filtering once after building the available sections.
-    list.retainAll { it.id !in hidden }
+    list.retainAll { it.isVisibleOnHome(hidden) }
 
     val customOrder = parseHomeSectionIds(savedSectionOrder)
 
@@ -161,7 +200,7 @@ internal fun buildHomeSections(
         // Keep unlisted sections after the saved ones, ordered by their default weight.
         list.sortedWith(
             compareBy(
-                { section -> customOrderRank[section.id] ?: Int.MAX_VALUE },
+                { section -> customOrderRank[section.arrangementId] ?: customOrderRank[section.id] ?: Int.MAX_VALUE },
                 { section -> -defaultSectionWeight(section) },
             ),
         )

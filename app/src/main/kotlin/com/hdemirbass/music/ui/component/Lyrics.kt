@@ -182,12 +182,10 @@ import com.hdemirbassmusic.music.lyrics.LyricsUtils.isMacedonian
 import com.hdemirbassmusic.music.lyrics.LyricsUtils.isRussian
 import com.hdemirbassmusic.music.lyrics.LyricsUtils.isSerbian
 import com.hdemirbassmusic.music.lyrics.LyricsUtils.isUkrainian
-import com.hdemirbassmusic.music.lyrics.LyricsUtils.parseLyrics
 import com.hdemirbassmusic.music.lyrics.LyricsUtils.romanizeChinese
 import com.hdemirbassmusic.music.lyrics.LyricsUtils.romanizeHindi
 import com.hdemirbassmusic.music.lyrics.LyricsUtils.romanizePunjabi
 import com.hdemirbassmusic.music.lyrics.LyricsUtils.romanizeCyrillic
-import com.hdemirbassmusic.music.lyrics.LyricsUtils.romanizeJapanese
 import com.hdemirbassmusic.music.lyrics.LyricsUtils.romanizeKorean
 import com.hdemirbassmusic.music.lyrics.LyricsTranslationHelper
 import com.hdemirbassmusic.music.ui.component.shimmer.ShimmerHost
@@ -493,7 +491,8 @@ fun Lyrics(
     val isPlaying by playerConnection.isPlaying.collectAsStateWithLifecycle()
     val lyricsEntity by playerConnection.currentLyrics.collectAsState(initial = null)
     val currentSong by playerConnection.currentSong.collectAsState(initial = null)
-    val lyrics = remember(lyricsEntity) { lyricsEntity?.lyrics?.trim() }
+    // Embedded tags may already be cached in Room with a byte-order mark or NUL padding.
+    val lyrics = remember(lyricsEntity?.lyrics) { lyricsEntity?.lyrics?.let(LyricsUtils::normalizeLyricsText) }
 
     val playerBackground by rememberEnumPreference(
         key = PlayerBackgroundStyleKey,
@@ -508,11 +507,10 @@ fun Lyrics(
 
     val isSynced = remember(lyrics) { lyrics != null && LyricsUtils.TIME_REGEX.containsMatchIn(lyrics) }
 
-    val lines = remember(lyrics) {
+    val lines = remember(lyricsEntity?.id, lyrics) {
         when {
             lyrics == null || lyrics == LYRICS_NOT_FOUND -> emptyList()
-            isSynced -> listOf(LyricsEntry.HEAD_LYRICS_ENTRY) + parseLyrics(lyrics)
-            else -> lyrics.lines().mapIndexed { index, line -> LyricsEntry(index * 100L, line) }
+            else -> LyricsUtils.displayLines(lyrics, isSynced)
         }
     }
     val romanizationOptions = listOf(
@@ -521,8 +519,9 @@ fun Lyrics(
         romanizeMacedonianLyrics, romanizeChineseLyrics, romanizeHindiLyrics, romanizePunjabiLyrics,
         romanizeCyrillicByLine,
     )
-    val showTrackRomanization = currentSong?.romanizeLyrics ?: true
-    LaunchedEffect(lines, romanizationOptions, showTrackRomanization) {
+    val showTrackRomanization = LyricsUtils.trackRomanizationEnabled(lyricsEntity?.id, currentSong?.song)
+    val lyricsProvider = lyricsEntity?.provider
+    LaunchedEffect(lines, romanizationOptions, showTrackRomanization, lyricsProvider) {
         if (!showTrackRomanization) {
             lines.forEach { if (it !== LyricsEntry.HEAD_LYRICS_ENTRY) it.romanizedTextFlow.value = null }
             return@LaunchedEffect
@@ -539,6 +538,9 @@ fun Lyrics(
             // A kanji-only line inside a Japanese sheet is not Chinese. The per-line kana
             // ratio cannot tell them apart, so classify the sheet once from its kana.
             val japaneseSheet = lines.any { isJapaneseLyrics(it.text) }
+            val readings = if (japaneseSheet && isSynced && romanizeJapaneseLyrics &&
+                (lyricsProvider == "Embedded" || lyricsProvider == "Unknown")
+            ) LyricsUtils.embeddedReadings(lyrics) else emptyMap()
 
             for (entry in lines) {
                 currentCoroutineContext().ensureActive()
@@ -546,11 +548,11 @@ fun Lyrics(
                 if (text.isBlank()) continue
                 val cjkScript = LyricsUtils.cjkScriptFor(text, japaneseSheet)
 
-                entry.romanizedTextFlow.value = if (cjkScript == LyricsUtils.CjkScript.JAPANESE) {
-                    if (romanizeJapaneseLyrics) {
-                        romanizeJapanese(LyricsUtils.japaneseLineText(entry))
-                    } else null
-                } else if (romanizeKoreanLyrics && isKorean(text)) {
+                if (cjkScript == LyricsUtils.CjkScript.JAPANESE) {
+                    LyricsUtils.updateJapaneseRomanization(entry, romanizeJapaneseLyrics, readings[entry.time])
+                    continue
+                }
+                entry.romanizedTextFlow.value = if (romanizeKoreanLyrics && isKorean(text)) {
                     romanizeKorean(text)
                 } else if (romanizeRussianLyrics && (if (romanizeCyrillicByLine) isRussian(text) else isRussianLyrics)) {
                     romanizeCyrillic(text)

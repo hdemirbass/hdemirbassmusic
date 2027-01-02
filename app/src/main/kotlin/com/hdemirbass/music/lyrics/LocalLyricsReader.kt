@@ -44,7 +44,7 @@ internal object LocalLyricsReader {
     private const val TAG = "LocalLyrics"
 
     /** Vorbis spellings tried after [FieldKey.LYRICS], in the order tag editors actually write them. */
-    private val VORBIS_LYRICS_FALLBACKS = listOf("UNSYNCEDLYRICS", "UNSYNCED LYRICS", "SYNCEDLYRICS")
+    private val VORBIS_LYRICS_FALLBACKS = listOf("UNSYNCEDLYRICS", "UNSYNCED LYRICS", "SYNCEDLYRICS", "SYNCED LYRICS")
 
     suspend fun read(context: Context, id: String): LyricsWithProvider? = withContext(Dispatchers.IO) {
         val uri = if (id.startsWith("/")) Uri.fromFile(File(id)) else Uri.parse(id)
@@ -129,12 +129,12 @@ internal object LocalLyricsReader {
                 runCatching { add(tag.getFirst(key) to key) }
             }
         }
-        return candidates.firstOrNull { (value, _) -> !value.isNullOrBlank() }
-            ?.let { (value, key) ->
-                val trimmed = value.trim()
-                Timber.tag(TAG).d("Lyric key %s matched: %d chars", key, trimmed.length)
-                trimmed.takeIf { it.isNotEmpty() }
-            }
+        return candidates.firstNotNullOfOrNull { (value, key) ->
+            val text = value?.let(LyricsUtils::normalizeLyricsText)
+            if (text.isNullOrEmpty()) return@firstNotNullOfOrNull null
+            Timber.tag(TAG).d("Lyric key %s matched: %d chars", key, text.length)
+            text
+        }
     }
 
     private fun readSidecar(context: Context, uri: Uri): String? {
@@ -177,7 +177,7 @@ internal object LocalLyricsReader {
             if (output.size() + count > LocalLyricsCodec.MAX_LYRICS_BYTES) return null
             output.write(buffer, 0, count)
         }
-        return output.toString(Charsets.UTF_8.name()).trimStart('\uFEFF').trim().takeIf { it.isNotBlank() }
+        return LyricsUtils.normalizeLyricsText(output.toString(Charsets.UTF_8.name())).takeIf { it.isNotEmpty() }
     }
 
     private fun readEmbedded(context: Context, uri: Uri): String? {
@@ -219,11 +219,11 @@ internal object LocalLyricsReader {
                 }
                 is TextInformationFrame -> if (entry.id == "USLT" || entry.id == "©lyr" ||
                     (entry.id == "TXXX" && entry.description?.equals("LYRICS", true) == true)) entry.values.firstOrNull() else null
-                is VorbisComment -> if (entry.key.equals("LYRICS", true) || entry.key.equals("UNSYNCEDLYRICS", true) ||
-                    entry.key.equals("UNSYNCED LYRICS", true) || entry.key.equals("SYNCEDLYRICS", true)) entry.value else null
+                is VorbisComment -> if (entry.key.equals("LYRICS", true) ||
+                    VORBIS_LYRICS_FALLBACKS.any { entry.key.equals(it, true) }) entry.value else null
                 else -> null
             }
-            if (!result.isNullOrBlank()) return result.trim()
+            result?.let(LyricsUtils::normalizeLyricsText)?.takeIf { it.isNotEmpty() }?.let { return it }
         }
         return null
     }

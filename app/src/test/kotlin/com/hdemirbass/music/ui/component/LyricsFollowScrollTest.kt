@@ -1,9 +1,19 @@
 package com.hdemirbassmusic.music.ui.component
 
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.hdemirbassmusic.music.ui.component.flamingo.lyricLineBlur
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Test
 
 class LyricsFollowScrollTest {
+    @Test fun browsingRemovesTheSharedLayerEvenBeforeBlurSettles() {
+        assertSame(Modifier, Modifier.lyricLineBlur(0f, 8.dp))
+        assertSame(Modifier, Modifier.lyricLineBlur(0f, 0.dp))
+        assertSame(Modifier, Modifier.lyricLineBlur(2.5f, 0.dp))
+    }
+
     @Test fun centersTheWholeLine() {
         assertEquals(0f, lyricCenterDistance(0, 1000, 450, 100), 0f)
     }

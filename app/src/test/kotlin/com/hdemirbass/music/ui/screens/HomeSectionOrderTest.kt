@@ -14,6 +14,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Locale
 
 class HomeSectionOrderTest {
     @Test
@@ -198,19 +199,18 @@ class HomeSectionOrderTest {
             ArrangeableHomeSectionIds,
             mergeHomeSectionOrder("", ArrangeableHomeSectionIds),
         )
-        val ids = sectionIds(
-            buildHomeSections(
-                fullHomeState(),
-                heroCardEnabled = true,
-                randomizeHomeOrder = false,
-                savedSectionOrder = "",
-                hiddenSectionIds = "",
-                randomSeed = 7L,
-            ),
+        val sections = buildHomeSections(
+            fullHomeState(),
+            heroCardEnabled = true,
+            randomizeHomeOrder = false,
+            savedSectionOrder = "",
+            hiddenSectionIds = "",
+            randomSeed = 7L,
         )
+        assertEquals(ArrangeableHomeSectionIds.toSet(), sections.map { it.arrangementId }.toSet())
         assertEquals(
-            ArrangeableHomeSectionIds,
-            ids.filter { it in ArrangeableHomeSectionIds },
+            ArrangeableHomeSectionIds.dropLast(1),
+            sections.filter { it.arrangementId != OtherRecommendationsId }.map { it.id },
         )
     }
 
@@ -230,6 +230,109 @@ class HomeSectionOrderTest {
     fun `parse trims and lowercases ids locale independently`() {
         assertEquals(listOf("hero", "quick_picks"), parseHomeSectionIds(" HERO \n\nQuick_Picks\nhero"))
         assertEquals("hero\nquick_picks", encodeHomeSectionIds(listOf("hero", "quick_picks")))
+    }
+
+    @Test
+    fun `Turkish and English shelf titles use the same saved keys`() {
+        val original = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.forLanguageTag("tr-TR"))
+            val titles = mapOf(
+                HomeSection.Hero to "Top Picks for You",
+                HomeSection.AccountPlaylists to "YouTube çalma listeleriniz",
+                HomeSection.ListenAgain to "Dinlemeye devam edin",
+                HomeSection.SpeedDial to "HIZLI ARAMA",
+                HomeSection.QuickPicks to "HIZLI SEÇİMLER",
+                HomeSection.FromTheCommunity to "From the community",
+                HomeSection.DailyDiscover to "Daily discover",
+                HomeSection.ForgottenFavorites to "Forgotten favourites",
+                HomeSection.MoodAndGenres to "Ruh Hali ve Türler",
+            )
+            for ((section, title) in titles) {
+                assertEquals(section.id, homeSectionId(title))
+                assertEquals(section.id, homeSectionId("Account", title))
+                assertEquals(listOf(section.id), parseHomeSectionIds(section.id.uppercase(Locale.getDefault())))
+            }
+            assertEquals(HomeSection.AccountPlaylists.id, homeSectionId("Your YouTube playlists"))
+            assertEquals(null, homeSectionId("My quick picks collection"))
+        } finally {
+            Locale.setDefault(original)
+        }
+    }
+
+    @Test
+    fun `featured rail without local picks and account playlists obey order and visibility`() {
+        val state = HomeUiState(accountPlaylists = listOf(playlist("account")))
+        val saved = encodeHomeSectionIds(listOf(HomeSection.AccountPlaylists.id, HomeSection.Hero.id))
+        fun visible(hidden: String) = buildHomeSections(
+            state, true, true, saved, hidden, 7L, hasFeaturedItems = true,
+        )
+        assertEquals(listOf(HomeSection.AccountPlaylists, HomeSection.Hero), visible(""))
+        assertEquals(listOf(HomeSection.AccountPlaylists), visible("hero"))
+        assertEquals(listOf(HomeSection.Hero), visible(HomeSection.AccountPlaylists.id))
+        assertTrue(visible(saved).isEmpty())
+    }
+
+    @Test
+    fun `remote sections inherit visibility and order from title or label without losing their keys`() {
+        val state = homeState(3)
+        val page = requireNotNull(state.homePage)
+        val sections = listOf(
+            page.sections[0].copy(title = "Top Picks for You"),
+            page.sections[1].copy(title = "Account", label = "YouTube çalma listeleriniz"),
+            page.sections[2],
+        )
+        val feed = state.copy(homePage = page.copy(sections = sections))
+        val saved = encodeHomeSectionIds(listOf(HomeSection.AccountPlaylists.id, HomeSection.Hero.id))
+        fun visible(hidden: String) = sectionIds(buildHomeSections(feed, true, false, saved, hidden, 0L))
+        assertEquals(listOf("home_page_section_1", "home_page_section_0", "home_page_section_2"), visible(""))
+        assertEquals(listOf("home_page_section_2"), visible(saved))
+    }
+
+    @Test
+    fun `other recommendations hides arbitrary shelves without hiding mapped sections`() {
+        val state = fullHomeState()
+        val page = requireNotNull(state.homePage)
+        val names = listOf("All hits", "Albums & singles", "Music videos", "Top Picks for You", "Quick picks")
+        val feed = state.copy(homePage = page.copy(sections = names.map { page.sections.first().copy(title = it) }))
+        fun visible(hidden: String) = buildHomeSections(
+            feed, true, false, "", hidden, 1L, hasFeaturedItems = true, hasOtherRails = true,
+        )
+        val shown = visible("")
+        assertTrue(HomeSection.OtherRails in shown)
+        assertTrue(HomeSection.TopSongs in shown)
+        assertTrue(shown.any { it is HomeSection.SimilarRecommendation })
+        val filtered = visible(OtherRecommendationsId)
+        assertFalse(HomeSection.OtherRails in filtered)
+        assertFalse(HomeSection.TopSongs in filtered)
+        assertFalse(filtered.any { it is HomeSection.SimilarRecommendation })
+        assertEquals(listOf(4), filtered.filterIsInstance<HomeSection.HomePageSection>().map { it.index })
+        assertTrue(HomeSection.QuickPicks in filtered)
+        assertTrue(visible(encodeHomeSectionIds(ArrangeableHomeSectionIds)).isEmpty())
+    }
+
+    @Test
+    fun `trending and albums stay independent of the hero even with no top picks`() {
+        fun rails(topPicks: Boolean, hidden: String) = buildHomeSections(
+            HomeUiState(), true, false, "", hidden, 0L, hasFeaturedItems = topPicks, hasOtherRails = true,
+        )
+        assertEquals(listOf(HomeSection.OtherRails), rails(false, ""))
+        assertEquals(listOf(HomeSection.OtherRails), rails(true, "hero"))
+        assertEquals(listOf(HomeSection.Hero, HomeSection.OtherRails), rails(true, ""))
+        assertTrue(rails(true, OtherRecommendationsId).isEmpty())
+        assertTrue(rails(false, OtherRecommendationsId).isEmpty())
+    }
+
+    @Test
+    fun `other recommendations move together in a saved order`() {
+        val sections = buildHomeSections(
+            fullHomeState(), true, false, "$OtherRecommendationsId\nhero", "", 1L, hasOtherRails = true,
+        )
+        assertEquals(
+            listOf(HomeSection.OtherRails, HomeSection.TopSongs, HomeSection.SimilarRecommendation(0),
+                HomeSection.HomePageSection(0), HomeSection.HomePageSection(1), HomeSection.Hero),
+            sections.take(6),
+        )
     }
 
     private fun homeState(sectionCount: Int) = HomeUiState(

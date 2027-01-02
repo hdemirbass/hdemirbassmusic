@@ -266,8 +266,9 @@ sealed class HomeSection(val id: String, val baseWeight: Int) {
     // baseWeight defines the default order and must sort the arrangeable ids in
     // ArrangeableHomeSectionIds order, so "no custom order" on Home matches the
     // rows shown (and restored by Reset) in the Arrange screen.
-    /** The "star of the day" card. Always first, never shuffled. */
+    /** Only genuine Top Picks share the star of the day's position. */
     data object Hero : HomeSection("hero", 110)
+    data object OtherRails : HomeSection(OtherRecommendationsId, 109)
     data object ListenAgain : HomeSection("keep_listening", 100)
     data object QuickPicks : HomeSection("quick_picks", 90)
     data object SpeedDial : HomeSection("speed_dial", 80)
@@ -277,7 +278,7 @@ sealed class HomeSection(val id: String, val baseWeight: Int) {
     data object TopSongs : HomeSection("top_songs", 45)
     data object ForgottenFavorites : HomeSection("forgotten_favorites", 40)
     data class SimilarRecommendation(val index: Int) : HomeSection("similar_recommendation_$index", 10)
-    data class HomePageSection(val index: Int) : HomeSection("home_page_section_$index", 10)
+    data class HomePageSection(val index: Int, val groupId: String? = null) : HomeSection("home_page_section_$index", 10)
     data object MoodAndGenres : HomeSection("mood_and_genres", 10)
 }
 
@@ -441,7 +442,25 @@ fun HomeScreen(
     val (hiddenSectionIds) = rememberPreference(HomeSectionHiddenKey, "")
     val (showMoodFilters) = rememberPreference(ShowHomeMoodFiltersKey, true)
 
+    val chartsViewModel: ChartsViewModel = koinViewModel()
+    val chartsPage by chartsViewModel.chartsPage.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) {
+        if (chartsPage == null) chartsViewModel.loadCharts()
+    }
+    val newReleaseViewModel: NewReleaseViewModel = koinViewModel()
+    val newReleaseAlbums by newReleaseViewModel.newReleaseAlbums.collectAsStateWithLifecycle()
+    val topPicks = remember(chartsPage) {
+        chartsPage?.sections?.firstOrNull { it.chartType == ChartType.TOP }?.items.orEmpty()
+    }
+    val trending = remember(chartsPage) {
+        chartsPage?.sections?.firstOrNull { it.chartType == ChartType.TRENDING }?.items.orEmpty()
+    }
+    val hiddenSections = remember(hiddenSectionIds) { parseHomeSectionIds(hiddenSectionIds).toSet() }
+    val hasTopPicks = topPicks.isNotEmpty() && OtherRecommendationsId !in hiddenSections
+    val hasOtherRails = trending.isNotEmpty() || newReleaseAlbums.isNotEmpty()
     val homeSections = remember(
+        hasTopPicks,
+        hasOtherRails,
         heroCardEnabled,
         randomizeHomeOrder,
         // Without this key a reorder saved in settings would not reach Home until
@@ -459,10 +478,14 @@ fun HomeScreen(
         accountPlaylists.isNullOrEmpty(),
         forgottenFavorites.isNullOrEmpty(),
         (similarRecommendations?.size ?: 0).coerceAtMost(MaxSimilarSections),
-        (homePage?.sections?.size ?: 0).coerceAtMost(MaxHomePageSections),
+        homePage?.sections,
         explorePage?.moodAndGenres != null,
     ) {
-        buildHomeSections(homeState, heroCardEnabled, randomizeHomeOrder, savedSectionOrder, hiddenSectionIds, randomSeed)
+        buildHomeSections(
+            homeState, heroCardEnabled, randomizeHomeOrder, savedSectionOrder, hiddenSectionIds, randomSeed,
+            hasFeaturedItems = hasTopPicks,
+            hasOtherRails = hasOtherRails,
+        )
     }
 
     // Batch each section lookup into one flow while keeping row updates live.
@@ -475,19 +498,6 @@ fun HomeScreen(
         remember(forgottenFavorites) { forgottenFavorites.orEmpty().map { it.id } },
     )
 
-    val chartsViewModel: ChartsViewModel = koinViewModel()
-    val chartsPage by chartsViewModel.chartsPage.collectAsStateWithLifecycle()
-    LaunchedEffect(Unit) {
-        if (chartsPage == null) chartsViewModel.loadCharts()
-    }
-    val newReleaseViewModel: NewReleaseViewModel = koinViewModel()
-    val newReleaseAlbums by newReleaseViewModel.newReleaseAlbums.collectAsStateWithLifecycle()
-    val topPicks = remember(chartsPage) {
-        chartsPage?.sections?.firstOrNull { it.chartType == ChartType.TOP }?.items.orEmpty()
-    }
-    val trending = remember(chartsPage) {
-        chartsPage?.sections?.firstOrNull { it.chartType == ChartType.TRENDING }?.items.orEmpty()
-    }
     val topPicksTitle = stringResource(R.string.top_picks_for_you)
     val newReleaseTitle = stringResource(R.string.new_release_albums)
     val trendingTitle = stringResource(R.string.trending)
@@ -669,19 +679,8 @@ fun HomeScreen(
                     if (pendingChip != null) {
                         // The shimmer below stands in for the chip's feed until it arrives.
                     } else if (selectedChip != null) {
-                        chipFeedContent(deps, homePage)
+                        chipFeedContent(deps, homePage, hiddenSections)
                     } else {
-                        figmaHomeContent(
-                            deps = deps,
-                            mediaMetadata = mediaMetadataState,
-                            isPlaying = isPlayingState,
-                            topPicks = topPicks.ifEmpty { trending }.ifEmpty { newReleaseAlbums },
-                            topPicksTitle = topPicksTitle,
-                            newReleaseAlbums = if (topPicks.isNotEmpty() || trending.isNotEmpty()) newReleaseAlbums else emptyList(),
-                            newReleaseTitle = newReleaseTitle,
-                            trending = if (topPicks.isNotEmpty()) trending else emptyList(),
-                            trendingTitle = trendingTitle,
-                        )
                         homeSectionsContent(
                             sections = homeSections,
                             deps = deps,
@@ -692,7 +691,19 @@ fun HomeScreen(
                             quickPicksSongMap = quickPicksSongMap,
                             forgottenFavoritesSongMap = forgottenFavoritesSongMap,
                             url = url,
-                        )
+                        ) { hero ->
+                            figmaHomeContent(
+                                deps = deps,
+                                mediaMetadata = mediaMetadataState,
+                                isPlaying = isPlayingState,
+                                topPicks = if (hero && hasTopPicks) topPicks else emptyList(),
+                                topPicksTitle = topPicksTitle,
+                                newReleaseAlbums = if (hero) emptyList() else newReleaseAlbums,
+                                newReleaseTitle = newReleaseTitle,
+                                trending = if (hero) emptyList() else trending,
+                                trendingTitle = trendingTitle,
+                            )
+                        }
                     }
                     // Show this infinite shimmer only during a fetch; a continuation can remain available indefinitely.
                     if (isLoading || pendingChip != null) {

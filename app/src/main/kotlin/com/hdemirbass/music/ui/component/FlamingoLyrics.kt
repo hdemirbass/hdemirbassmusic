@@ -66,8 +66,6 @@ fun FlamingoLyrics(
     val exposure = animateFloatAsState(exposureTarget.floatValue, tween(350), label = "lyric_exposure")
     val subtitles by remember(lines) { combine(lines.map { it.translatedTextFlow }) { it.toList() } }
         .collectAsStateWithLifecycle(initialValue = emptyList())
-    val transliterations by remember(lines) { combine(lines.map { it.romanizedTextFlow }) { it.toList() } }
-        .collectAsStateWithLifecycle(initialValue = emptyList())
     val wordTimed = remember(lines) { lines.any { !it.words.isNullOrEmpty() } }
     val current = remember(lines, isSynced) { mutableIntStateOf(if (isSynced) primaryLyricLineIndex(lines, positionMs()) else -1) }
     val playhead by rememberUpdatedState(positionMs)
@@ -86,7 +84,9 @@ fun FlamingoLyrics(
             lrcEntriesLambda = { entries },
             lineEndTimesLambda = { ends },
             lineSubtitlesLambda = { subtitles },
-            lineTransliterationsLambda = { if (showRomanization) transliterations else emptyList() },
+            romanizationForLine = { index ->
+                if (showRomanization) lines[index].romanizedTextFlow.collectAsStateWithLifecycle().value else null
+            },
             romanizationOpacity = romanizationOpacity,
             romanizationBrightness = romanizationBrightness,
             isTtmlLyricsLambda = { wordTimed },

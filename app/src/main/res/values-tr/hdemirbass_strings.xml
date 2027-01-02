@@ -750,7 +750,8 @@
     <string name="home_section_account_playlists">Çalma listeleriniz</string>
     <string name="home_section_forgotten_favorites">Unutulan favoriler</string>
     <string name="home_feed_order">Ana ekran akışını düzenle (Beta)</string>
-    <string name="home_feed_order_desc">Bölümlerin görünme sırasını seçmek için sürükleyin. Önerilerinizle gelip giden bölümler, burada düzenlediklerinizi her zaman takip eder.</string>
+    <string name="home_feed_order_desc">Sıralamak için bölümleri sürükleyin. Trendler ve yeni albümler gibi ek bölümleri gizlemek için Diğer öneri bölümleri’ni kapatın.</string>
+    <string name="home_section_other_recommendations">Diğer öneri bölümleri</string>
     <string name="home_feed_order_reset">Varsayılan sıraya sıfırla</string>
 
     <!-- Daily Discover -->

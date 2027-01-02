@@ -53,6 +53,7 @@ import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
 import com.hdemirbassmusic.music.ui.component.topBarContentPadding
 import com.hdemirbassmusic.music.ui.screens.ArrangeableHomeSectionIds
+import com.hdemirbassmusic.music.ui.screens.OtherRecommendationsId
 import com.hdemirbassmusic.music.ui.screens.encodeHomeSectionIds
 import com.hdemirbassmusic.music.ui.screens.mergeHomeSectionOrder
 import com.hdemirbassmusic.music.ui.screens.nextHiddenHomeSectionIds
@@ -75,11 +76,7 @@ internal data class HomeFeedRow(val id: String, val labelRes: Int)
 /**
  * The sections a user may arrange, in the order Home shows them by default.
  *
- * Only the fixed sections are listed. The API-driven ones (`similar_recommendation_N`,
- * `home_page_section_N`) are deliberately absent: their count and meaning change with
- * every refresh, so a saved position for "similar recommendation 3" would point at a
- * different thing tomorrow. They keep their default placement and settle after anything
- * arranged here.
+ * Dynamic recommendations share one row because their titles and counts change on refresh.
  *
  * Row order and ids must match `ArrangeableHomeSectionIds` (unit-tested), so the
  * default rows here are exactly the default order Home falls back to.
@@ -94,6 +91,7 @@ internal val ArrangeableRows = listOf(
     HomeFeedRow("account_playlists", R.string.home_section_account_playlists),
     HomeFeedRow("forgotten_favorites", R.string.home_section_forgotten_favorites),
     HomeFeedRow("mood_and_genres", R.string.mood_and_genres),
+    HomeFeedRow(OtherRecommendationsId, R.string.home_section_other_recommendations),
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -291,7 +289,8 @@ fun HomeFeedOrderScreen(
             },
             modifier = Modifier
                 .padding(horizontal = AppleTokens.Gutter - 12.dp)
-                .navigationBarsPadding(),
+                .navigationBarsPadding()
+                .padding(bottom = 12.dp),
         ) {
             Text(stringResource(R.string.home_feed_order_reset))
         }

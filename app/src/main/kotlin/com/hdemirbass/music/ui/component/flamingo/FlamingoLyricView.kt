@@ -7,7 +7,6 @@ import android.os.Build
 import androidx.compose.ui.text.font.FontFamily
 import com.hdemirbassmusic.music.ui.component.LyricsEndNote
 import com.hdemirbassmusic.music.ui.component.followLyricLine
-import com.hdemirbassmusic.music.ui.component.lyricRubber
 import com.hdemirbassmusic.music.ui.component.rememberLyricRubber
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
@@ -68,16 +67,19 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.CacheDrawScope
 import androidx.compose.ui.draw.DrawResult
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.res.stringResource
@@ -130,7 +132,7 @@ fun YosLyricView(
 
     lrcEntriesLambda: () -> List<List<Pair<Float, String>>>,
     lineEndTimesLambda: () -> List<Float> = { emptyList() },
-    lineTransliterationsLambda: () -> List<String?> = { emptyList() },
+    romanizationForLine: @Composable (Int) -> String? = { null },
     romanizationOpacity: Float = 0.9f,
     romanizationBrightness: Float = 1f,
     lineSubtitlesLambda: () -> List<String?> = { emptyList() },
@@ -163,7 +165,6 @@ fun YosLyricView(
 
     val lrcEntries = lrcEntriesLambda()
     val lineEndTimes = lineEndTimesLambda()
-    val lineTransliterations = lineTransliterationsLambda()
     val lineSubtitles = lineSubtitlesLambda()
     val isTtmlLyrics = isTtmlLyricsLambda()
 
@@ -380,7 +381,7 @@ fun YosLyricView(
                             lineSubtitles.getOrNull(index)?.takeUnless { it.isBlank() }
                                 ?: lines.last().second.takeUnless { it.isBlank() }
                         } else null
-                        val transliteration = lineTransliterations.getOrNull(index)?.takeUnless { it.isBlank() }
+                        val transliteration = romanizationForLine(index)?.takeUnless { it.isBlank() }
                         val translation = translated ?: transliteration
                         val isRomanization = translated == null && transliteration != null
 
@@ -425,7 +426,11 @@ fun YosLyricView(
                                 } else {
                                     Modifier
                                 })
-                                    .lyricRubber(rubber, index + 1)
+                                    .drawWithContent {
+                                        translate(top = rubber.lag(index + 1)) {
+                                            this@drawWithContent.drawContent()
+                                        }
+                                    }
                                     // Keep the previous line's layer alive while its light fades.
                                     .lyricGlow(
                                         enabled = glow,
@@ -802,25 +807,10 @@ fun LazyItemScope.LyricItem(
                             blur().dp, SnapSpec(delay = if (isTopLambda()) 260 else 0)
                         )
 
-                        val blurModifier = remember(mainLyric) {
-                            derivedStateOf {
-                                val thisBlur = blur()
-                                if (thisBlur == 0f) {
-                                    Modifier
-                                } else {
-                                    Modifier.blur(
-                                        blurValue.value,
-
-                                        edgeTreatment = BlurredEdgeTreatment.Unbounded,
-                                    )
-                                }
-                            }
-                        }
-
                         YosWrapper {
                             Column(
                                 Modifier
-                                    .then(blurModifier.value)
+                                    .lyricLineBlur(blur(), blurValue.value)
                                     .fillMaxWidth(),
                                 horizontalAlignment = viewAlign
                             ) {
@@ -1068,6 +1058,10 @@ fun LazyItemScope.LyricItem(
     }
 }
 
+// While browsing, remove the shared text layer immediately, including during the delayed blur.
+internal fun Modifier.lyricLineBlur(target: Float, radius: Dp): Modifier =
+    if (target > 0f && radius > 0.dp) blur(radius, BlurredEdgeTreatment.Unbounded) else this
+
 @Composable
 private fun LyricCard(
     scale: () -> Float,
@@ -1080,12 +1074,15 @@ private fun LyricCard(
     YosWrapper {
         Column(
             modifier = Modifier
-                .graphicsLayer {
-
+                .drawWithContent {
                     val scaleValue = scale()
-                    scaleX = scaleValue
-                    scaleY = scaleValue
-                    transformOrigin = otherSideTransformOrigin
+                    val pivot = Offset(
+                        size.width * otherSideTransformOrigin.pivotFractionX,
+                        size.height * otherSideTransformOrigin.pivotFractionY,
+                    )
+                    this.scale(scaleValue, scaleValue, pivot) {
+                        this@drawWithContent.drawContent()
+                    }
                 }
                 .fillMaxWidth()
                 .then(cardPadding)

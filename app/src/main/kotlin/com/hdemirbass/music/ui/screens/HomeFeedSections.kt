@@ -110,10 +110,15 @@ internal fun LazyListScope.homeSectionsContent(
     quickPicksSongMap: Map<String, Song>,
     forgottenFavoritesSongMap: Map<String, Song>,
     url: String?,
+    featuredContent: LazyListScope.(hero: Boolean) -> Unit,
 ) {
     sections.forEach { section ->
         when (section) {
-            HomeSection.Hero -> heroSection(deps, ui.quickPicks)
+            HomeSection.Hero -> {
+                featuredContent(true)
+                heroSection(deps, ui.quickPicks)
+            }
+            HomeSection.OtherRails -> featuredContent(false)
             HomeSection.SpeedDial -> speedDialSection(
                 deps = deps,
                 items = ui.speedDialItems,
@@ -595,9 +600,11 @@ internal fun LazyListScope.homePageSection(
 }
 
 /** A chip's feed as YouTube Music sends it, with shelf layouts varied so the page doesn't read as one repeated row. */
-internal fun LazyListScope.chipFeedContent(deps: HomeSectionDeps, homePage: HomePage?) {
+internal fun LazyListScope.chipFeedContent(deps: HomeSectionDeps, homePage: HomePage?, hidden: Set<String>) {
     var cardShelves = 0
     homePage?.sections?.forEachIndexed { index, section ->
+        val shelf = HomeSection.HomePageSection(index, homeSectionId(section.title, section.label))
+        if (!shelf.isVisibleOnHome(hidden)) return@forEachIndexed
         val style = when {
             section.isListenAgain(deps) -> RemoteShelfStyle.Compact
             section.items.isVideoShelf() -> RemoteShelfStyle.Video

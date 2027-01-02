@@ -4,6 +4,9 @@ import androidx.media3.common.Metadata
 import androidx.media3.extractor.metadata.flac.VorbisComment
 import androidx.media3.extractor.metadata.id3.BinaryFrame
 import androidx.media3.extractor.metadata.id3.TextInformationFrame
+import com.hdemirbassmusic.music.db.entities.LyricsEntity
+import com.hdemirbassmusic.music.db.entities.SongEntity
+import kotlinx.coroutines.runBlocking
 import org.jaudiotagger.audio.AudioFileIO
 import org.jaudiotagger.tag.FieldKey
 import org.jaudiotagger.tag.Tag
@@ -14,6 +17,7 @@ import org.jaudiotagger.tag.mp4.Mp4Tag
 import org.jaudiotagger.tag.vorbiscomment.VorbisCommentTag
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -111,6 +115,107 @@ class LocalLyricsReaderTest {
         val tag = audioFile.tag
         assertEquals(FlacTag::class.java, tag?.javaClass)
         assertEquals("FLAC lyrics", LocalLyricsReader.pickLyrics(tag as Tag))
+    }
+
+    @Test
+    fun embeddedFlacJapaneseLinesPublishRomajiAndRespondToTheTrackSwitch() = runBlocking {
+        val tag = "LYRICS=[00:01.00]東京の駅\r\n[00:03.00]電車\r\n[00:05.00]かな"
+        val embedded = requireNotNull(embeddedLyricsOf(flacFile(listOf(tag))))
+        for (provider in listOf("Unknown", "Embedded")) {
+            val lyrics = LyricsEntity("local.flac", embedded, provider)
+            val lines = LyricsUtils.parseLyrics(lyrics.lyrics).filter { it.text.isNotBlank() }
+            assertEquals(3, lines.size)
+            val japanese = lines.any { LyricsUtils.isJapaneseLyrics(it.text) }
+            for (entry in lines) {
+                assertEquals(LyricsUtils.CjkScript.JAPANESE, LyricsUtils.cjkScriptFor(entry.text, japanese))
+                LyricsUtils.updateJapaneseRomanization(entry, enabled = true)
+                val reading = requireNotNull(entry.romanizedTextFlow.value)
+                assertTrue(reading.any { it in 'a'..'z' })
+                LyricsUtils.updateJapaneseRomanization(entry, enabled = false)
+                assertNull(entry.romanizedTextFlow.value)
+                LyricsUtils.updateJapaneseRomanization(entry, enabled = true)
+                assertEquals(reading, entry.romanizedTextFlow.value)
+            }
+        }
+    }
+
+    @Test
+    fun localTrackOptionOnlySuppressesTheMatchingSong() {
+        val lyrics = LyricsEntity("local.flac", "かな")
+        val song = SongEntity(id = lyrics.id, title = "Test", romanizeLyrics = false)
+        assertTrue(!LyricsUtils.trackRomanizationEnabled(lyrics.id, song))
+        assertTrue(LyricsUtils.trackRomanizationEnabled(lyrics.id, song.copy(romanizeLyrics = true)))
+        assertTrue(LyricsUtils.trackRomanizationEnabled(lyrics.id, song.copy(id = "previous.flac")))
+        assertTrue(LyricsUtils.trackRomanizationEnabled(lyrics.id, null))
+    }
+
+    @Test
+    fun flacTagsNormalizeBeforeParsingAndRomanizing() = runBlocking {
+        val cases = mapOf(
+            "LYRICS" to "[00:01.00]愛おしくて\r\n[00:02.00]いつまでも 同じ時間を",
+            "UNSYNCEDLYRICS" to "愛おしくて\r\nいつまでも 同じ時間を",
+            "SYNCEDLYRICS" to "[00:01.00]<00:01.00>愛<00:01.50>おしくて\r\n[00:02.00]<00:02.00>かな",
+            "SYNCED LYRICS" to "[00:01.00]電車\r\n[00:02.00]かな",
+        )
+        for ((key, text) in cases) {
+            val raw = "\uFEFF$text\u0000"
+            val tagText = requireNotNull(embeddedLyricsOf(flacFile(listOf("$key=$raw"))))
+            val extracted = LocalLyricsReader.extractEmbedded(Metadata(VorbisComment(key, raw)))
+            assertEquals(key, text.replace("\r\n", "\n"), tagText)
+            assertEquals(key, tagText, extracted)
+            val cached = LyricsEntity("local.flac", raw)
+            val textFromDb = LyricsUtils.normalizeLyricsText(cached.lyrics)
+            assertEquals(key, tagText, textFromDb)
+            val synced = LyricsUtils.TIME_REGEX.containsMatchIn(textFromDb)
+            val lines = LyricsUtils.displayLines(textFromDb, synced).filter { it.text.isNotBlank() }
+            assertEquals(key, 2, lines.size)
+            assertEquals(key, key == "SYNCEDLYRICS", !lines.first().words.isNullOrEmpty())
+            for (line in lines) {
+                LyricsUtils.updateJapaneseRomanization(line, enabled = true)
+                assertTrue(key, line.romanizedTextFlow.value.orEmpty().any { it in 'a'..'z' })
+            }
+        }
+    }
+
+    @Test
+    fun embeddedTripletsKeepTheReadingThroughSortingAndTrackToggles() = runBlocking {
+        val raw = "[00:03.00] 東京の駅\nToukyou no eki\nTokyo station\n\n" +
+            "[00:01.00] たわいないこと\nTawai nai koto\nSmall talk"
+        val text = requireNotNull(embeddedLyricsOf(flacFile(listOf("LYRICS=$raw", "UNSYNCEDLYRICS=other"))))
+        val entries = LyricsUtils.displayLines(text, synced = true).drop(1)
+        val readings = LyricsUtils.embeddedReadings(text)
+        assertEquals(2, entries.size)
+        val song = SongEntity(id = "wishing.flac", title = "Wishing")
+        val previous = SongEntity(id = "memento.flac", title = "Memento")
+        for (enabled in listOf(false, true, false, true)) {
+            val current = song.copy(romanizeLyrics = enabled)
+            assertTrue(LyricsUtils.trackRomanizationEnabled(previous.id, previous))
+            val show = LyricsUtils.trackRomanizationEnabled(song.id, current)
+            for (entry in entries) {
+                LyricsUtils.updateJapaneseRomanization(entry, show, readings[entry.time])
+                assertNull(entry.translatedTextFlow.value)
+            }
+            assertEquals(
+                if (enabled) listOf("Tawai nai koto", "Toukyou no eki") else listOf(null, null),
+                entries.map { it.romanizedTextFlow.value },
+            )
+        }
+    }
+
+    @Test
+    fun translationsAndOrdinaryTimedLyricsAreNotEmbeddedReadings() {
+        for (text in listOf(
+            "[00:01.00] かな\n[00:02.00] 東京の駅\n[00:03.00] かな",
+            "[00:01.00] 東京の駅\nTokyo station",
+            "[00:01.00] 東京の駅\nTokyo station\nAnother translation",
+            "[00:01.00] かな\nkana\n[00:02.00] かな",
+        )) assertTrue(LyricsUtils.embeddedReadings(text).isEmpty())
+    }
+
+    @Test
+    fun mixedKanjiAndKanaStillShowAReadingWithoutTheDictionary() {
+        assertEquals("東京no駅", LyricsUtils.romanizeKanaFallback("東京の駅"))
+        assertNull(LyricsUtils.romanizeKanaFallback("東京"))
     }
 
     // ---- helpers ----

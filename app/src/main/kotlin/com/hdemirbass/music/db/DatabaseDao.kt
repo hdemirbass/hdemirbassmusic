@@ -1589,6 +1589,9 @@ interface DatabaseDao {
     @Delete
     fun delete(recognitionHistory: RecognitionHistory)
 
+    @Query("UPDATE song SET romanizeLyrics = :enabled WHERE id = :songId")
+    fun updateTrackRomanization(songId: String, enabled: Boolean)
+
     @Query("UPDATE song SET totalPlayTime = totalPlayTime + :playTime WHERE id = :songId")
     fun incrementTotalPlayTime(songId: String, playTime: Long)
 
